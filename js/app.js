@@ -123,8 +123,61 @@ const App = (() => {
   function makeRef(i) { const [s] = S.sel.splice(i, 1); S.sel.unshift(s); S.view = null; renderAll(); }
 
   /* ---------- derived traces ---------- */
+  // Different loggers put the start/finish line in different places, which phase-shifts their laps.
+  // Re-cut a compared lap between its crossings of the reference lap's start line (needs real GPS).
+  function startGate(file, lap) {
+    if (!file.latCh || lap.kind === 'session') return null;
+    const d = DRK.lapData(file, lap), la = d.series(file.latCh), lo = d.series(file.lonCh);
+    let i0 = 0;
+    while (i0 < d.n && (isNaN(la[i0]) || isNaN(lo[i0]))) i0++;
+    let i1 = i0;
+    while (i1 < d.n - 1 && (d.dist[i1] - d.dist[i0] < 15 || isNaN(la[i1]))) i1++;
+    if (i0 >= d.n || i1 === i0) return null;
+    const lat0 = la[i0], lon0 = lo[i0], kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110540;
+    const ue = (lo[i1] - lon0) * kx, un = (la[i1] - lat0) * ky, ul = Math.hypot(ue, un);
+    if (!ul) return null;
+    return { lat0, lon0, kx, ky, ue: ue / ul, un: un / ul };   // point on the line + direction of travel
+  }
+
+  function gateCrossing(file, g, tSec) {
+    // crossing of the gate by this file's GPS track nearest to tSec (within ±40 s), in seconds
+    const la = file.latCh.data, lo = file.lonCh.data, r = file.latCh.rate;
+    const k0 = Math.max(1, Math.floor((tSec - 40) * r)), k1 = Math.min(la.length - 1, Math.ceil((tSec + 40) * r));
+    let best = null, prevS = NaN;
+    for (let k = k0 - 1; k <= k1; k++) {
+      const e = (lo[k] - g.lon0) * g.kx, n = (la[k] - g.lat0) * g.ky;
+      const s = e * g.ue + n * g.un, c = -e * g.un + n * g.ue;   // along-track / cross-track metres
+      if (prevS < 0 && s >= 0 && Math.abs(c) < 25) {
+        const t = (k - 1 + prevS / (prevS - s)) / r;
+        if (!best || Math.abs(t - tSec) < Math.abs(best - tSec)) best = t;
+      }
+      prevS = s;
+    }
+    return best;
+  }
+
+  function alignedLap(refSel, sel) {
+    const { file, lap } = sel;
+    if (lap.kind === 'session' || !file.latCh) return null;
+    const g = startGate(refSel.file, refSel.lap), own = startGate(file, lap);
+    if (!g || !own) return null;
+    const off = Math.hypot((own.lon0 - g.lon0) * g.kx, (own.lat0 - g.lat0) * g.ky);
+    if (off < 5) return null;                                       // same start line already
+    const key = refSel.file.fileName + '#' + refSel.lap.idx;
+    if (lap._aligned && lap._aligned.key === key) return lap._aligned.lap;
+    const a = gateCrossing(file, g, lap.startMs / 1000), b = gateCrossing(file, g, (lap.startMs + lap.spanMs) / 1000);
+    const syn = a != null && b != null && b - a > lap.spanMs / 2000 && b - a < lap.spanMs / 500
+      ? { ...lap, _d: undefined, _stats: undefined, startMs: a * 1000, spanMs: (b - a) * 1000, timeMs: (b - a) * 1000, offsetM: off }
+      : null;
+    lap._aligned = { key, lap: syn };
+    return syn;
+  }
+
   function buildTraces() {
-    S.traces = S.sel.map(s => ({ sel: s, d: DRK.lapData(s.file, s.lap) }));
+    S.traces = S.sel.map((s, i) => {
+      const al = i > 0 ? alignedLap(S.sel[0], s) : null;
+      return { sel: s, aligned: al, d: DRK.lapData(s.file, al || s.lap) };
+    });
     const ref = S.traces[0];
     if (!ref) return;
     for (const tr of S.traces) {
@@ -286,8 +339,11 @@ const App = (() => {
   }
 
   function renderLegend(el) {
-    el.innerHTML = S.sel.map((s, i) =>
-      `<span class="item"><span class="dot" style="background:${s.color}"></span>${esc(lapName(s))} <span class="muted mono">${lapTime(s.lap.timeMs)}</span>${i === 0 && S.sel.length > 1 ? '<span class="tag ref">REF</span>' : ''}</span>`).join('');
+    el.innerHTML = S.sel.map((s, i) => {
+      const al = S.traces[i]?.aligned;
+      const tag = al ? `<span class="tag" title="This logger's start/finish line is ${Math.round(al.offsetM)} m from the reference lap's, so this lap is re-cut at the reference line for comparison (${lapTime(Math.round(al.timeMs))} between those crossings).">ALIGNED</span>` : '';
+      return `<span class="item"><span class="dot" style="background:${s.color}"></span>${esc(lapName(s))} <span class="muted mono">${lapTime(s.lap.timeMs)}</span>${i === 0 && S.sel.length > 1 ? '<span class="tag ref">REF</span>' : ''}${tag}</span>`;
+    }).join('');
   }
 
   /* ---------- chart panes ---------- */

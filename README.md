@@ -28,6 +28,7 @@ Then drag in one or more `.drk`, `.xrk` or `.vbo` files. For `.drk` logs, also d
   plus a **theoretical best** built from the best of 12 equal-distance segments.
 - **Channels table** with rate, sample count, % valid, and min/mean/max, so a dead sensor is obvious at a glance.
 - Compare laps **across days and drivers**: open several files from the same track, even a mix of `.drk`, `.xrk` and `.vbo`.
+  Different loggers often put the start/finish line in different places; when both laps have real GPS positions, Lapline re-cuts the compared lap at the reference lap's line (marked ALIGNED) so the traces and time delta line up.
 - Click a session header to view the **whole session** (handy for temps and battery).
 - Imperial/metric toggle, light/dark theme, and **CSV export** of the selected laps.
 

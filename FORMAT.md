@@ -144,3 +144,22 @@ Standard columns:
 Everything else (CAN, analog, IMU, `avi*` video sync) follows. Writers disagree on the coordinate order and longitude
 sign in `[laptiming]`, so the reader tries each interpretation and keeps the one whose line lies on the driven path.
 Line crossings are interpolated between samples, so lap times aren't quantised to the sample rate.
+
+# RaceChrono `.rcz` (session export)
+
+A ZIP archive. `session.json` has the track name, `firstTimestamp` / `latestTimestamp` (Unix ms) and `laps`
+(`number`, `startTimestamp`, `finishTimestamp`; the last lap usually has no finish). Positions there are degrees × 6,000,000.
+
+Channel files are named `channel_<deviceType>_<deviceId>_<sensor>_<field>_<n>` and `channel2_<deviceType>_<deviceId>_<sensor>_<type>_3`:
+
+| File | Content |
+|---|---|
+| `channel_…_1_1` | int64 timestamps, Unix ms |
+| `channel_…_2_1` | int64 cumulative distance, mm |
+| GPS device (type 1) `_3_1` | int32 pairs: latitude, longitude (degrees × 6e6) |
+| GPS `_4_0` / `_5_0` / `_6_0` / `_30002_0` | int32 speed (mm/s), altitude (mm), bearing (deg × 1000), satellites |
+| `channel2_…_<type>_3` | float64 values, one per timestamp (CAN/OBD devices) |
+
+Channel type ids identified so far: 4 speed (m/s), 1001 steering angle, 1002 brake, 1003 clutch, 1010 odometer (m),
+1020 outside temp, 10024 RPM, 10025 throttle, 10026 coolant temp, 10031 intake temp, 10066 oil temp,
+1015 + (instance << 15) wheel speed (m/s; instances 3 RR, 4 RL, 5 FR, 6 FL in the test car).

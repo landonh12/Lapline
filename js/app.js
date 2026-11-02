@@ -58,8 +58,8 @@ const App = (() => {
     // logs first, so a .gpk dropped together with its .drk finds it
     const files = [...list].sort((a, b) => /\.gpk$/i.test(a.name) - /\.gpk$/i.test(b.name));
     for (const f of files) {
-      if (!/\.(drk|xrk|gpk|vbo)$/i.test(f.name)) { toast(`${f.name}: only AiM .drk, .xrk, .gpk and Racelogic .vbo files are supported`); continue; }
-      try { loadBuffer(await f.arrayBuffer(), f.name); } catch (e) { toast(`${f.name}: ${e.message}`); console.error(e); }
+      if (!/\.(drk|xrk|gpk|vbo|rcz)$/i.test(f.name)) { toast(`${f.name}: only AiM .drk/.xrk/.gpk, Racelogic .vbo and RaceChrono .rcz files are supported`); continue; }
+      try { await loadBuffer(await f.arrayBuffer(), f.name); } catch (e) { toast(`${f.name}: ${e.message}`); console.error(e); }
     }
   }
 
@@ -71,17 +71,19 @@ const App = (() => {
     renderAll();
   }
 
-  function loadBuffer(buf, name) {
+  async function loadBuffer(buf, name) {
     if (/\.gpk$/i.test(name)) return loadGpk(buf, name);
-    // .vbo (Racelogic) is text; .xrk (RaceStudio3) starts with a "<h" message; .drk (RaceStudio2) with "RD"
+    // .vbo (Racelogic) is text; .xrk (RaceStudio3) starts with a "<h" message, .rcz (RaceChrono) is a ZIP ("PK"), .drk (RaceStudio2) "RD"
     const head = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
     const file = /\.vbo$/i.test(name) ? VBO.parse(buf, name)
-      : head[0] === 0x3c && head[1] === 0x68 ? XRK.parse(buf, name) : DRK.parse(buf, name);
+      : head[0] === 0x3c && head[1] === 0x68 ? XRK.parse(buf, name)
+      : head[0] === 0x50 && head[1] === 0x4b ? await RCZ.parse(buf, name) : DRK.parse(buf, name);
     if (S.files.some(f => f.fileName === name && f.durationMs === file.durationMs)) { toast(`${name} is already open`); return; }
     const gpk = pendingGpk.get(baseName(name));
     if (gpk && file.format === 'drk') { DRK.attachGps(file, gpk); pendingGpk.delete(baseName(name)); }
     S.files.push(file);
     if (file.truncated) toast(`${name}: file looks truncated, some data is missing`);
+    if (file.syncNote) toast(`${name}: ${file.syncNote}`, 'info');
     const best = file.best || file.laps[0];
     if (S.sel.length && S.sel[0].file.meta.track !== file.meta.track) S.sel = [];
     addSel(file, best);
@@ -125,18 +127,26 @@ const App = (() => {
   /* ---------- derived traces ---------- */
   // Different loggers put the start/finish line in different places, which phase-shifts their laps.
   // Re-cut a compared lap between its crossings of the reference lap's start line (needs real GPS).
-  function startGate(file, lap) {
+  function startGate(file, lap, fallback = true) {
     if (!file.latCh || lap.kind === 'session') return null;
     const d = DRK.lapData(file, lap), la = d.series(file.latCh), lo = d.series(file.lonCh);
     let i0 = 0;
     while (i0 < d.n && (isNaN(la[i0]) || isNaN(lo[i0]))) i0++;
+    if (i0 * d.dt > 0.3 && fallback) {
+      // GPS dropout at the line: every lap starts at the same line, so borrow a lap that has a fix there
+      for (const other of file.laps) {
+        if (other === lap || other.kind !== 'lap') continue;
+        const g = startGate(file, other, false);
+        if (g && g.clean) return g;
+      }
+    }
     let i1 = i0;
     while (i1 < d.n - 1 && (d.dist[i1] - d.dist[i0] < 15 || isNaN(la[i1]))) i1++;
     if (i0 >= d.n || i1 === i0) return null;
     const lat0 = la[i0], lon0 = lo[i0], kx = 111320 * Math.cos(lat0 * Math.PI / 180), ky = 110540;
     const ue = (lo[i1] - lon0) * kx, un = (la[i1] - lat0) * ky, ul = Math.hypot(ue, un);
     if (!ul) return null;
-    return { lat0, lon0, kx, ky, ue: ue / ul, un: un / ul };   // point on the line + direction of travel
+    return { lat0, lon0, kx, ky, ue: ue / ul, un: un / ul, clean: i0 * d.dt <= 0.3 };   // point on the line + direction of travel
   }
 
   function gateCrossing(file, g, tSec) {
@@ -590,9 +600,14 @@ const App = (() => {
       tr.lat = tr.lon = null;
       if (!f.latCh) { if (!missing.includes(f)) missing.push(f); continue; }
       tr.lat = tr.d.series(f.latCh); tr.lon = tr.d.series(f.lonCh);
-      const pts = [];
-      for (let i = 0; i < tr.lat.length; i++) if (!isNaN(tr.lat[i]) && !isNaN(tr.lon[i])) pts.push([tr.lat[i], tr.lon[i]]);
-      L.polyline(pts, { color: tr.sel.color, weight: 3, opacity: 0.95, interactive: false }).addTo(s.layers);
+      // one segment per stretch of real fixes, so GPS dropouts show as gaps rather than chords across corners
+      const segs = [[]], gpsRaw = f.latCh.data, r = f.latCh.rate, lapStart = (tr.aligned || tr.sel.lap).startMs / 1000;
+      for (let i = 0; i < tr.lat.length; i++) {
+        const k = Math.round((lapStart + tr.d.t[i]) * r), real = !isNaN(gpsRaw[k]) && !isNaN(tr.lat[i]) && !isNaN(tr.lon[i]);
+        if (real) segs[segs.length - 1].push([tr.lat[i], tr.lon[i]]);
+        else if (segs[segs.length - 1].length) segs.push([]);
+      }
+      L.polyline(segs.filter(g => g.length > 1), { color: tr.sel.color, weight: 3, opacity: 0.95, interactive: false }).addTo(s.layers);
       s.dots.push({ tr, m: L.circleMarker([0, 0], { radius: 6, color: '#fff', weight: 2, fillColor: tr.sel.color, fillOpacity: 1, interactive: false }) });
     }
     note.hidden = !missing.length;
@@ -733,6 +748,7 @@ const App = (() => {
         <td class="l muted mono small">${esc(c.code)} / ${c.typ}</td></tr>`;
     }
     html += `</tbody></table></div><p class="muted small">Channels with 0% valid data are configured on the logger but the ECU never sent values.</p>`;
+    if (f.syncNote) html += `<p class="muted small">${esc(f.syncNote)}.</p>`;
     $('#channelsView').innerHTML = html;
   }
 
@@ -752,7 +768,7 @@ const App = (() => {
     const blob = new Blob([lines.join('\r\n')], { type: 'text/csv' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = (S.sel[0]?.file.fileName || 'laps').replace(/\.(drk|xrk|vbo)$/i, '') + '_laps.csv';
+    a.download = (S.sel[0]?.file.fileName || 'laps').replace(/\.(drk|xrk|vbo|rcz)$/i, '') + '_laps.csv';
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }

@@ -1,7 +1,8 @@
 # Lapline
 
-A fast, modern viewer for AiM log files: RaceStudio2 `.drk` (Solo, Solo DL, ...) and RaceStudio3 `.xrk` (MXS, Solo 2 DL, ...),
-plus Racelogic `.vbo` files from VBOX loggers and apps that export the format (RaceChrono, Harry's LapTimer, TrackAddict, ...).
+A fast, modern viewer for lap-timing logs: AiM RaceStudio2 `.drk` (Solo, Solo DL, ...) and RaceStudio3 `.xrk` (MXS, Solo 2 DL, ...),
+Racelogic `.vbo` files from VBOX loggers and apps that export the format (RaceChrono, Harry's LapTimer, TrackAddict, ...),
+and RaceChrono `.rcz` session exports.
 It runs entirely in your browser: no install, no server, and your data never leaves your machine.
 
 ## Run it
@@ -11,7 +12,7 @@ Files are still read locally in the browser and never uploaded.
 
 **Offline:** double-click `index.html` in a copy of this repo.
 
-Then drag in one or more `.drk`, `.xrk` or `.vbo` files. For `.drk` logs, also drop in the `.gpk` file with the same name (RaceStudio2 saves it next to the `.drk`) to get real GPS positions. On Windows, RaceStudio2 stores downloads in `C:\AIM_SPORT\RaceStudio2\DATA`.
+Then drag in one or more `.drk`, `.xrk`, `.vbo` or `.rcz` files. For `.drk` logs, also drop in the `.gpk` file with the same name (RaceStudio2 saves it next to the `.drk`) to get real GPS positions. On Windows, RaceStudio2 stores downloads in `C:\AIM_SPORT\RaceStudio2\DATA`.
 
 ## Features
 
@@ -41,6 +42,7 @@ Then drag in one or more `.drk`, `.xrk` or `.vbo` files. For `.drk` logs, also d
   Channels from other ECUs/sensors whose type id isn't known yet are shown raw. Add them to `converter()` in `js/drk.js`.
 - `.vbo` laps come from the start/finish line in the file's `[laptiming]` section (a `Finish` line too makes it a point-to-point run).
   Without one, the whole log is shown as a single lap. `.vbo` has no standard track or vehicle field; Lapline reads `Track:`, `Vehicle:` and `Driver:` lines from `[comments]` if present.
+- RaceChrono `.rcz` CAN/OBD channel names were identified from a BMW E46 session; unknown channel types show as "Channel <id>". When CAN data arrives late (Bluetooth readers can lag seconds), Lapline estimates the delay from CAN vs GPS speed and shifts it, and says so.
 - The pre-2006 `.drk` format (non-GPS loggers) isn't supported.
 
 See `FORMAT.md` for the file layout.

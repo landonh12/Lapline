@@ -163,3 +163,41 @@ Channel files are named `channel_<deviceType>_<deviceId>_<sensor>_<field>_<n>` a
 Channel type ids identified so far: 4 speed (m/s), 1001 steering angle, 1002 brake, 1003 clutch, 1010 odometer (m),
 1020 outside temp, 10024 RPM, 10025 throttle, 10026 coolant temp, 10031 intake temp, 10066 oil temp,
 1015 + (instance << 15) wheel speed (m/s; instances 3 RR, 4 RL, 5 FR, 6 FL in the test car).
+
+# AiM Solo / Solo DL raw download (`.dat`)
+
+What the logger sends over USB; RaceStudio2 saves it as `.dat` before building the `.drk`.
+
+| Offset | Content |
+|---|---|
+| 0x0000–0x7FFF | logger configuration (read from the logger as 128 × 256-byte pages) |
+| 200 + 500·k (k = 0..9) | sampling schedule for tick k mod 10: channel ids, `0xFF`-terminated (ticks are 10 Hz) |
+| 0x1800 + id·0x3C (id < 0x20), 0x4000 + (id − 0x20)·0x3C | channel slot: short name, name (+5), unit code (+0x15), type id (+0x1E, same ids as the `.drk`), f32 min/max/zero/k2 (+0x20) |
+| 0x8000 | 128-byte logger info block |
+| 0x10000 | sample stream |
+
+Sample stream: for each tick, one int16 per scheduled channel that has a slot (`0xCFFE` = no value), in schedule order.
+These may be interleaved at any word boundary:
+
+| Record | Meaning |
+|---|---|
+| `1E D3` + 12 bytes + `00 D3` | GPS fix header: i32 fTOW, u32 iTOW (ms) |
+| `1F D3 <seq 0..3>` + 11 bytes + `00 D3` | GPS fix body; the four bodies concatenated are u-blox NAV-SOL from `week` on (fix, ECEF X/Y/Z cm, pAcc, ECEF velocity cm/s, sAcc, pDOP, numSV) |
+| `xx D2` + u16 lap + u32 lap time ms + u16 flag (3 or 0) + u16 | lap completed (the precise lap time) |
+
+After every 10th tick comes a one-second marker word `xx D0`. A session ends with `D5 D2` (RaceStudio2 also puts one
+between the sessions it concatenates). GPS fixes arrive about 375 ms after their epoch.
+
+## USB download protocol (Solo DL, `11CC:0101`)
+
+Vendor control requests (bmRequestType `0x42`) on endpoint 0; replies on bulk IN endpoint `0x82`.
+
+| Step | Request(s) | Reply |
+|---|---|---|
+| logger info | `0x0E` data `07 00 00 00 00 00`, then `0x0C` (wIndex `0x0471`) data `00 00 00 80 00 01` | 128 bytes |
+| configuration | per page p = 0..127: `0x0D` data `0D 00 p 00 00 00 01 02 00`, then `0x0C` (wIndex `0x0471`) data `00 00 00 00 01 01` | 256 bytes |
+| session table | per record r: `0x0D` data `1D 12 00 r 00 00 00 00 00`, then `0x0C` as above | 256 bytes; u16 id at 0 (`0xFFFF` = end), u32 count at 8 (0 = no laps), u32 start / end address at 0x80 / 0x84 |
+| session data | per 64 KiB sector s: `0x0D` data `1D 14 00 00 00 s 00 00 00` | 65,536 bytes |
+| finish | logger info again, then `0x0F` (wIndex `0x0471`) data `0F 00 00 00 00 00` | |
+
+Flash is 16 MiB and circular; a session's bytes run from (start − 0x30000) to (end − 0x30000), wrapping at 16 MiB.

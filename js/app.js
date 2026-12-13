@@ -58,9 +58,29 @@ const App = (() => {
     // logs first, so a .gpk dropped together with its .drk finds it
     const files = [...list].sort((a, b) => /\.gpk$/i.test(a.name) - /\.gpk$/i.test(b.name));
     for (const f of files) {
-      if (!/\.(drk|xrk|gpk|vbo|rcz)$/i.test(f.name)) { toast(`${f.name}: only AiM .drk/.xrk/.gpk, Racelogic .vbo and RaceChrono .rcz files are supported`); continue; }
+      if (!/\.(drk|dat|xrk|gpk|vbo|rcz)$/i.test(f.name)) { toast(`${f.name}: only AiM .drk/.dat/.xrk/.gpk, Racelogic .vbo and RaceChrono .rcz files are supported`); continue; }
       try { await loadBuffer(await f.arrayBuffer(), f.name); } catch (e) { toast(`${f.name}: ${e.message}`); console.error(e); }
     }
+  }
+
+  // Raw logger downloads carry no track name: borrow it from an open file recorded at the same place.
+  function guessTrack(file) {
+    const at = f => {
+      if (!f.latCh) return null;
+      const la = f.latCh.data, lo = f.lonCh.data;
+      for (let k = 0; k < la.length; k++) if (!isNaN(la[k]) && !isNaN(lo[k])) return [la[k], lo[k]];
+      return null;
+    };
+    const p = at(file);
+    if (!p) return '';
+    const km = q => Math.hypot((q[0] - p[0]) * 111, (q[1] - p[1]) * 111 * Math.cos(p[0] * Math.PI / 180));
+    for (const f of S.files) {
+      const q = f.meta.track && at(f);
+      if (q && km(q) < 3) return f.meta.track;
+    }
+    const known = { MotorSportRanch: [32.523, -97.616], Hallett: [36.221, -96.592], 'Circuit of the Americas': [30.134, -97.637] };
+    for (const [name, q] of Object.entries(known)) if (km(q) < 3) return name;
+    return '';
   }
 
   function loadGpk(buf, name) {
@@ -76,14 +96,17 @@ const App = (() => {
     // .vbo (Racelogic) is text; .xrk (RaceStudio3) starts with a "<h" message, .rcz (RaceChrono) is a ZIP ("PK"), .drk (RaceStudio2) "RD"
     const head = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
     const file = /\.vbo$/i.test(name) ? VBO.parse(buf, name)
+      : /\.dat$/i.test(name) ? DAT.parse(buf, name)
       : head[0] === 0x3c && head[1] === 0x68 ? XRK.parse(buf, name)
       : head[0] === 0x50 && head[1] === 0x4b ? await RCZ.parse(buf, name) : DRK.parse(buf, name);
+    if (!file.meta.track) file.meta.track = guessTrack(file);
     if (S.files.some(f => f.fileName === name && f.durationMs === file.durationMs)) { toast(`${name} is already open`); return; }
     const gpk = pendingGpk.get(baseName(name));
     if (gpk && file.format === 'drk') { DRK.attachGps(file, gpk); pendingGpk.delete(baseName(name)); }
     S.files.push(file);
     if (file.truncated) toast(`${name}: file looks truncated, some data is missing`);
     if (file.syncNote) toast(`${name}: ${file.syncNote}`, 'info');
+    if (file.resyncs) toast(`${name}: ${file.resyncs} damaged spot${file.resyncs > 1 ? 's' : ''} in the data were skipped`, 'info');
     const best = file.best || file.laps[0];
     if (S.sel.length && S.sel[0].file.meta.track !== file.meta.track) S.sel = [];
     addSel(file, best);
@@ -768,7 +791,7 @@ const App = (() => {
     const blob = new Blob([lines.join('\r\n')], { type: 'text/csv' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = (S.sel[0]?.file.fileName || 'laps').replace(/\.(drk|xrk|vbo|rcz)$/i, '') + '_laps.csv';
+    a.download = (S.sel[0]?.file.fileName || 'laps').replace(/\.(drk|dat|xrk|vbo|rcz)$/i, '') + '_laps.csv';
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }

@@ -1,8 +1,8 @@
 # Lapline
 
-A fast, modern viewer for lap-timing logs: AiM RaceStudio2 `.drk` (Solo, Solo DL, ...) and RaceStudio3 `.xrk` (MXS, Solo 2 DL, ...),
-Racelogic `.vbo` files from VBOX loggers and apps that export the format (RaceChrono, Harry's LapTimer, TrackAddict, ...),
-and RaceChrono `.rcz` session exports.
+A fast, modern viewer for lap-timing logs: AiM RaceStudio2 `.drk` and raw `.dat` logger downloads (Solo, Solo DL, ...),
+RaceStudio3 `.xrk` (MXS, Solo 2 DL, ...), Racelogic `.vbo` files from VBOX loggers and apps that export the format
+(RaceChrono, Harry's LapTimer, TrackAddict, ...), and RaceChrono `.rcz` session exports.
 It runs entirely in your browser: no install, no server, and your data never leaves your machine.
 
 ## Run it
@@ -12,7 +12,7 @@ Files are still read locally in the browser and never uploaded.
 
 **Offline:** double-click `index.html` in a copy of this repo.
 
-Then drag in one or more `.drk`, `.xrk`, `.vbo` or `.rcz` files. For `.drk` logs, also drop in the `.gpk` file with the same name (RaceStudio2 saves it next to the `.drk`) to get real GPS positions. On Windows, RaceStudio2 stores downloads in `C:\AIM_SPORT\RaceStudio2\DATA`.
+Then drag in one or more `.drk`, `.dat`, `.xrk`, `.vbo` or `.rcz` files. A Solo `.dat` (saved by RaceStudio2 next to the `.drk`) carries real GPS positions by itself. For `.drk` logs, also drop in the `.gpk` file with the same name (RaceStudio2 saves it next to the `.drk`) to get real GPS positions. On Windows, RaceStudio2 stores downloads in `C:\AIM_SPORT\RaceStudio2\DATA`.
 
 ## Features
 

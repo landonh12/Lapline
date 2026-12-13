@@ -317,5 +317,5 @@ const DRK = (() => {
     for (const l of [...file.laps, ...file.sessions.map(s => s.whole)]) { delete l._d; delete l._stats; }
   }
 
-  return { parse, lapData, resample, parseGpk, attachGps };
+  return { parse, lapData, resample, parseGpk, attachGps, converter, unitFor, alignCrossings, PRETTY };
 })();

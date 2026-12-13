@@ -231,5 +231,5 @@ const XRK = (() => {
     return file;
   }
 
-  return { parse };
+  return { parse, ecefToLla };
 })();

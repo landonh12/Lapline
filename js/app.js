@@ -805,6 +805,11 @@ const App = (() => {
     if (f != null) bar.firstElementChild.style.width = (100 * Math.max(0, Math.min(1, f))).toFixed(1) + '%';
   }
   function usbStatus(t) { $('#usbStatus').textContent = t; }
+  function usbDiag(lines) {
+    const show = !!(lines && lines.length);
+    $('#usbDiag').hidden = $('#usbCopy').hidden = !show;
+    $('#usbDiag').textContent = show ? lines.join('\n') : '';
+  }
 
   // bytes the logger writes per second with this configuration (for duration estimates)
   function bytesPerSecond(cfg) {
@@ -817,7 +822,7 @@ const App = (() => {
   }
 
   async function openLogger() {
-    $('#usbModal').hidden = false; $('#usbList').innerHTML = ''; $('#usbGo').hidden = $('#usbSave').hidden = true;
+    $('#usbModal').hidden = false; $('#usbList').innerHTML = ''; $('#usbGo').hidden = $('#usbSave').hidden = true; usbDiag(null);
     usbStatus('Choose your Solo in the browser\'s device list…'); usbProgress(null);
     try {
       const solo = await SoloUSB.connect();
@@ -831,7 +836,9 @@ const App = (() => {
       usbProgress(null);
       renderLoggerList();
     } catch (e) {
-      console.error(e); usbProgress(null); usbStatus(e.message);
+      console.error(e); usbProgress(null);
+      usbStatus(e.message + '. Please copy the details below and send them over.');
+      usbDiag(usb?.solo?.diag || e.diag || [String(e)]);
     }
   }
 
@@ -871,6 +878,7 @@ const App = (() => {
       $('#usbSave').hidden = false; $('#usbGo').hidden = false;
     } catch (e) {
       console.error(e); usbProgress(null); usbStatus('Download failed: ' + e.message); $('#usbGo').hidden = false;
+      usbDiag([...(usb.solo.diag || []), `download: ${e.name}: ${e.message}`]);
     }
   }
 
@@ -913,6 +921,11 @@ const App = (() => {
     $('#usbGo').onclick = downloadLogger;
     $('#usbSave').onclick = saveLoggerDat;
     $('#usbClose').onclick = closeLogger;
+    $('#usbCopy').onclick = async () => {
+      try { await navigator.clipboard.writeText($('#usbDiag').textContent); $('#usbCopy').textContent = 'Copied'; }
+      catch { const r = document.createRange(); r.selectNodeContents($('#usbDiag')); getSelection().removeAllRanges(); getSelection().addRange(r); }
+      setTimeout(() => ($('#usbCopy').textContent = 'Copy details'), 2000);
+    };
     const pick = () => $('#fileInput').click();
     $('#openBtn').onclick = pick; $('#openBtn2').onclick = pick;
     $('#fileInput').onchange = e => { openFiles([...e.target.files]); e.target.value = ''; };

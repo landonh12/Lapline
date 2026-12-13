@@ -9,11 +9,20 @@ const SoloUSB = (() => {
   const BULK_IN = 2;               // endpoint 0x82
   const FLASH = 0x1000000;         // 16 MiB circular flash
   const ADDR_OFFSET = 0x30000;     // session-table addresses are flash address + 0x30000
+  // recipient/wIndex forms to try for the commands (0x0D/0x0E) and for "expect N bytes" (0x0C) / finish (0x0F)
+  const CMD_FORMS = [
+    { recipient: 'endpoint', index: 0x0000 }, { recipient: 'device', index: 0x0000 }, { recipient: 'interface', index: 0x0000 },
+    { recipient: 'other', index: 0x0000 }, { recipient: 'endpoint', index: 0x0001 },
+  ];
+  const EXPECT_FORMS = [
+    { recipient: 'endpoint', index: 0x0471 }, { recipient: 'device', index: 0x0471 }, { recipient: 'other', index: 0x0471 },
+    { recipient: 'endpoint', index: 0x0401 }, { recipient: 'interface', index: 0x0400 },
+  ];
 
   const supported = () => !!(navigator.usb && navigator.usb.requestDevice);
 
   class Solo {
-    constructor(device) { this.dev = device; this.addr = null; }
+    constructor(device) { this.dev = device; this.form = null; this.diag = []; }
 
     async open() {
       await this.dev.open();
@@ -21,36 +30,59 @@ const SoloUSB = (() => {
       await this.dev.claimInterface(0);
     }
 
-    async out(request, index, bytes, recipient = 'endpoint') {
-      const r = await this.dev.controlTransferOut({ requestType: 'vendor', recipient, request, value: 0, index }, new Uint8Array(bytes));
-      if (r.status !== 'ok') throw new Error(`Logger refused request 0x${request.toString(16)} (${r.status})`);
+    async out(request, setup, bytes) {
+      const r = await this.dev.controlTransferOut(
+        { requestType: 'vendor', recipient: setup.recipient, request, value: 0, index: setup.index }, new Uint8Array(bytes));
+      if (r.status !== 'ok') throw new Error(`status ${r.status}`);
     }
-    // 0x0D / 0x0E go to wIndex 0 in RaceStudio2; WebUSB may not allow that exact form, so use the variant
-    // that worked for the info request.
-    cmd(request, bytes) { return this.out(request, this.addr.index, bytes, this.addr.recipient); }
-    expect(len) { return this.out(0x0c, 0x0471, [0, 0, 0, len & 0xff, len >> 8, 1]); }
-    async read(len) {
-      const r = await this.dev.transferIn(BULK_IN, len);
-      if (r.status !== 'ok') throw new Error(`USB read failed (${r.status})`);
-      return new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength);
+    // RaceStudio2 sends these as vendor requests to "endpoint" recipients (wIndex 0 and 0x0471). Browsers and
+    // operating systems check that recipient (Chrome rejects endpoint 0; macOS may reject the non-existent 0x71),
+    // while the logger most likely ignores it, so use whichever form gets an answer to the info request.
+    cmd(request, bytes) { return this.out(request, this.form.cmd, bytes); }
+    expect(len) { return this.out(0x0c, this.form.expect, [0, 0, 0, len & 0xff, len >> 8, 1]); }
+    async read(len, timeoutMs = 0) {
+      const t = this.dev.transferIn(BULK_IN, len).then(r => {
+        if (r.status !== 'ok') throw new Error(`USB read failed (${r.status})`);
+        return new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength);
+      });
+      if (!timeoutMs) return t;
+      return Promise.race([t, new Promise((_, rej) => setTimeout(() => rej(new Error('no reply (timeout)')), timeoutMs))]);
     }
+    // a read left waiting would swallow the next reply: close and reopen to cancel it
+    async recover() {
+      try { await this.dev.close(); } catch { /* ignore */ }
+      await this.open();
+    }
+    log(line) { this.diag.push(line); }
 
     async info() {
-      const attempts = this.addr ? [this.addr] : [
-        { recipient: 'endpoint', index: 0 }, { recipient: 'device', index: 0 }, { recipient: 'endpoint', index: 0x02 },
-      ];
-      let lastErr = null;
-      for (const a of attempts) {
-        try {
-          this.addr = a;
-          await this.cmd(0x0e, [7, 0, 0, 0, 0, 0]);
-          await this.expect(128);
-          const b = await Promise.race([this.read(128), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 3000))]);
-          if (b.length === 128) return b;
-        } catch (e) { lastErr = e; }
+      if (this.form) {
+        await this.cmd(0x0e, [7, 0, 0, 0, 0, 0]); await this.expect(128);
+        return this.read(128, 5000);
       }
-      this.addr = null;
-      throw new Error('The logger did not answer the info request' + (lastErr ? ` (${lastErr.message})` : ''));
+      const fmt = f => `${f.recipient}@0x${f.index.toString(16).padStart(4, '0')}`;
+      for (const cmd of CMD_FORMS) {
+        let cmdOk = false;
+        for (const expect of EXPECT_FORMS) {
+          this.form = { cmd, expect };
+          const tag = `info: 0x0E ${fmt(cmd)}, 0x0C ${fmt(expect)}`;
+          try { await this.cmd(0x0e, [7, 0, 0, 0, 0, 0]); cmdOk = true; }
+          catch (e) { this.log(`${tag}: 0x0E refused (${e.name}: ${e.message})`); break; }
+          try { await this.expect(128); }
+          catch (e) { this.log(`${tag}: 0x0C refused (${e.name}: ${e.message})`); continue; }
+          try {
+            const b = await this.read(128, 2500);
+            this.log(`${tag}: reply ${b.length} bytes`);
+            if (b.length === 128) return b;
+          } catch (e) {
+            this.log(`${tag}: ${e.message}`);
+            try { await this.recover(); } catch (r) { this.log(`reopen failed (${r.message})`); throw r; }
+          }
+        }
+        if (!cmdOk) continue;
+      }
+      this.form = null;
+      throw new Error('The logger did not answer the info request');
     }
 
     async page(cmd9) { await this.cmd(0x0d, cmd9); await this.expect(256); return this.read(256); }
@@ -87,7 +119,7 @@ const SoloUSB = (() => {
     async sector(s) { await this.cmd(0x0d, [0x1d, 0x14, 0, 0, 0, s, 0, 0, 0]); return this.read(0x10000); }
 
     async finish() {
-      try { await this.info(); await this.out(0x0f, 0x0471, [0x0f, 0, 0, 0, 0, 0]); } catch { /* best effort */ }
+      if (this.form) { try { await this.info(); await this.out(0x0f, this.form.expect, [0x0f, 0, 0, 0, 0, 0]); } catch { /* best effort */ } }
       try { await this.dev.releaseInterface(0); await this.dev.close(); } catch { /* already gone */ }
     }
   }
@@ -98,12 +130,21 @@ const SoloUSB = (() => {
     try { dev = await navigator.usb.requestDevice({ filters: [FILTER] }); }
     catch (e) { if (e.name === 'NotFoundError') return null; throw e; }
     const solo = new Solo(dev);
+    solo.log(`browser: ${navigator.userAgent}`);
+    solo.log(`device: ${dev.vendorId.toString(16)}:${dev.productId.toString(16)} "${dev.productName || ''}" usb ${dev.usbVersionMajor}.${dev.usbVersionMinor} class ${dev.deviceClass}`);
     try { await solo.open(); }
     catch (e) {
-      throw new Error(/Windows/i.test(navigator.userAgent)
+      solo.log(`open failed: ${e.name}: ${e.message}`);
+      const err = new Error(/Windows/i.test(navigator.userAgent)
         ? 'Windows will not let the browser open the logger while AiM\'s USB driver owns it. Use RaceStudio2 here, or Chrome on a Mac.'
         : `Could not open the logger (${e.message}). Close RaceStudio or any other app using it and try again.`);
+      err.diag = solo.diag;
+      throw err;
     }
+    try {
+      const alt = dev.configuration.interfaces[0].alternate;
+      solo.log(`interface 0: class ${alt.interfaceClass}, endpoints ${alt.endpoints.map(e => `${e.direction} ${e.endpointNumber} ${e.type} ${e.packetSize}`).join(', ')}`);
+    } catch { /* informational only */ }
     return solo;
   }
 

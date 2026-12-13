@@ -221,6 +221,8 @@ table.data tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .modal-f { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .progress { height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; }
 .progress > div { height: 100%; width: 0; background: var(--accent); transition: width .15s; }
+.usb-diag { margin: 0; max-height: 220px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--panel-2);
+  font: 11px/1.45 "Cascadia Mono", Consolas, monospace; white-space: pre-wrap; word-break: break-word; }
 .usb-list { overflow-y: auto; min-height: 0; }
 .usb-row { display: grid; grid-template-columns: 18px 1fr auto auto; gap: 10px; align-items: center; padding: 6px 4px;
   border-bottom: 1px solid var(--line); cursor: pointer; }

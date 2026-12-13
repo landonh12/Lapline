@@ -28,6 +28,7 @@
       <button data-v="imperial">mph · °F</button><button data-v="metric">km/h · °C</button>
     </div>
     <button class="icon-btn" id="themeBtn" title="Toggle light/dark">◐</button>
+    <button class="btn" id="usbBtn" title="Download sessions straight from an AiM Solo / Solo DL (Chrome or Edge)" hidden>From logger</button>
     <button class="btn primary" id="openBtn">Open file</button>
     <input type="file" id="fileInput" accept=".drk,.dat,.xrk,.gpk,.vbo,.rcz" multiple hidden>
   </header>
@@ -98,6 +99,20 @@
     </main>
   </div>
 
+  <div class="modal" id="usbModal" hidden>
+    <div class="modal-card">
+      <div class="modal-h"><span>Download from AiM Solo</span><button class="icon-btn" id="usbClose" title="Close">×</button></div>
+      <p class="muted small" id="usbStatus">Connecting…</p>
+      <div class="progress" id="usbProgress" hidden><div></div></div>
+      <div class="usb-list" id="usbList"></div>
+      <div class="modal-f">
+        <span class="muted small">Read-only: nothing on the logger is changed or erased.</span>
+        <div class="spacer"></div>
+        <button class="btn" id="usbSave" hidden>Save .dat</button>
+        <button class="btn primary" id="usbGo" hidden>Download</button>
+      </div>
+    </div>
+  </div>
   <div class="toast" id="toast" hidden></div>
   <div class="drag-overlay" id="dragOverlay" hidden><div>Drop log files to open</div></div>
 
@@ -106,6 +121,7 @@
   <script src="js/xrk.js"></script>
   <script src="js/vbo.js"></script>
   <script src="js/dat.js"></script>
+  <script src="js/usb.js"></script>
   <script src="js/rcz.js"></script>
   <script src="js/charts.js"></script>
   <script src="js/app.js"></script>

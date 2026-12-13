@@ -797,6 +797,98 @@ const App = (() => {
   }
   const csvq = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
 
+  /* ---------- download from the logger (WebUSB) ---------- */
+  let usb = null;   // { solo, cfg, info, list, buf, name }
+  function usbProgress(f) {
+    const bar = $('#usbProgress');
+    bar.hidden = f == null;
+    if (f != null) bar.firstElementChild.style.width = (100 * Math.max(0, Math.min(1, f))).toFixed(1) + '%';
+  }
+  function usbStatus(t) { $('#usbStatus').textContent = t; }
+
+  // bytes the logger writes per second with this configuration (for duration estimates)
+  function bytesPerSecond(cfg) {
+    let words = 0;
+    for (let k = 0; k < 10; k++) for (let o = 200 + 500 * k; cfg[o] !== 0xff && o < 200 + 500 * k + 255; o++) {
+      const id = cfg[o], so = id < 0x20 ? 0x1800 + id * 0x3c : 0x4000 + (id - 0x20) * 0x3c;
+      if (cfg.subarray(so, so + 0x3c).some(b => b !== 0 && b !== 0xff)) words++;
+    }
+    return words * 2 + 4 * 80 + 2;   // samples + ~4 GPS fixes + markers
+  }
+
+  async function openLogger() {
+    $('#usbModal').hidden = false; $('#usbList').innerHTML = ''; $('#usbGo').hidden = $('#usbSave').hidden = true;
+    usbStatus('Choose your Solo in the browser\'s device list…'); usbProgress(null);
+    try {
+      const solo = await SoloUSB.connect();
+      if (!solo) { closeLogger(); return; }
+      usb = { solo };
+      usbStatus('Reading the logger\'s setup…'); usbProgress(0);
+      usb.info = await solo.info();
+      usb.cfg = await solo.config(f => usbProgress(f * 0.8));
+      usbStatus('Reading the session list…');
+      usb.list = await solo.sessions();
+      usbProgress(null);
+      renderLoggerList();
+    } catch (e) {
+      console.error(e); usbProgress(null); usbStatus(e.message);
+    }
+  }
+
+  function renderLoggerList() {
+    const bps = bytesPerSecond(usb.cfg), list = usb.list;
+    if (!list.length) { usbStatus('The logger has no recorded sessions.'); return; }
+    usbStatus(`${list.length} sessions on the logger, newest first. Short ones without laps are unticked.`);
+    // pre-select the newest sessions that recorded laps
+    const pre = new Set(list.filter(s => s.count > 0 && !s.overwritten).slice(-6).map(s => s.record));
+    $('#usbList').innerHTML = list.slice().reverse().map(s => {
+      const min = s.bytes / bps / 60;
+      const tag = s.overwritten ? ' <span class="tag">OVERWRITTEN</span>' : s.count ? '' : ' <span class="tag">NO LAPS</span>';
+      return `<label class="usb-row ${s.count && !s.overwritten ? '' : 'dim'}"><input type="checkbox" data-r="${s.record}" ${pre.has(s.record) ? 'checked' : ''} ${s.overwritten ? 'disabled' : ''}>
+        <span>Session ${s.record + 1}${tag}</span>
+        <span class="mono small">${min < 1 ? '<1' : '≈' + Math.round(min)} min</span>
+        <span class="mono small muted">${(s.bytes / 1048576).toFixed(1)} MB</span></label>`;
+    }).join('');
+    $('#usbGo').hidden = false;
+  }
+
+  async function downloadLogger() {
+    const picked = [...document.querySelectorAll('#usbList input:checked')].map(i => +i.dataset.r);
+    const chosen = usb.list.filter(s => picked.includes(s.record));   // keep chronological order
+    if (!chosen.length) { usbStatus('Tick at least one session.'); return; }
+    $('#usbGo').hidden = true;
+    try {
+      usbStatus(`Downloading ${chosen.length} session${chosen.length > 1 ? 's' : ''}…`); usbProgress(0);
+      const buf = await SoloUSB.download(usb.solo, usb.cfg, usb.info, chosen, usbProgress);
+      const probe = DAT.parse(buf, 'logger.dat');
+      const d = probe.date || new Date();
+      const name = `Solo ${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` +
+        ` S${chosen[0].record + 1}-${chosen[chosen.length - 1].record + 1}.dat`;
+      usb.buf = buf; usb.name = name;
+      await loadBuffer(buf, name);
+      usbProgress(null);
+      usbStatus(`Downloaded ${(buf.byteLength / 1048576).toFixed(1)} MB and opened it. You can save the raw .dat to keep it.`);
+      $('#usbSave').hidden = false; $('#usbGo').hidden = false;
+    } catch (e) {
+      console.error(e); usbProgress(null); usbStatus('Download failed: ' + e.message); $('#usbGo').hidden = false;
+    }
+  }
+
+  function saveLoggerDat() {
+    if (!usb?.buf) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([usb.buf], { type: 'application/octet-stream' }));
+    a.download = usb.name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+  }
+
+  async function closeLogger() {
+    $('#usbModal').hidden = true;
+    if (usb?.solo) await usb.solo.finish();
+    usb = null;
+  }
+
   /* ---------- misc ---------- */
   function esc(s) { return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
   let toastTimer = 0;
@@ -816,6 +908,11 @@ const App = (() => {
       const t = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
       applyTheme(t); store.set('theme', t); schedule();
     };
+    if (SoloUSB.supported()) $('#usbBtn').hidden = false;
+    $('#usbBtn').onclick = openLogger;
+    $('#usbGo').onclick = downloadLogger;
+    $('#usbSave').onclick = saveLoggerDat;
+    $('#usbClose').onclick = closeLogger;
     const pick = () => $('#fileInput').click();
     $('#openBtn').onclick = pick; $('#openBtn2').onclick = pick;
     $('#fileInput').onchange = e => { openFiles([...e.target.files]); e.target.value = ''; };

@@ -99,7 +99,16 @@ const DAT = (() => {
 
     let i = DATA_START;
     outer:
-    while (!erased(i)) {
+    for (;;) {
+      if (erased(i)) {
+        // blank flash (e.g. a session that held no data): continue after the next session boundary, if any
+        let j = i;
+        while (j + 4 <= n && !(u8[j] === 0xd5 && u8[j + 1] === 0xd2 && !erased(j + 2))) j++;
+        if (j + 4 > n) break;
+        if (tick > 0) { sess.ticks = tick; sessions.push(sess); gBase += Math.ceil(tick / 10) * 10; sess = { startTick: gBase, ticks: 0, laps: [], fixes: [] }; }
+        tick = 0; i = j + 2;
+        continue;
+      }
       for (const id of sched[tick % 10]) {
         i = skip(i);
         if (erased(i) || i + 2 > n) break outer;

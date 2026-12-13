@@ -16,6 +16,8 @@ Then drag in one or more `.drk`, `.dat`, `.xrk`, `.vbo` or `.rcz` files. A Solo 
 
 ## Features
 
+- **Download straight from an AiM Solo / Solo DL** with the **From logger** button (Chrome or Edge, via WebUSB): pick sessions from the logger's memory and they open right away, with real GPS. It only reads; nothing on the logger is changed or erased. On Windows, AiM's USB driver owns the logger, so use RaceStudio2 there; on a Mac it works without any driver.
+
 - **Track map** built from GPS speed + heading, colored by speed, with live cursor dots for every compared lap.
   Hover the map to scrub through the lap.
 - **Lap overlays** against distance or time, with any channels, any number of chart panes.

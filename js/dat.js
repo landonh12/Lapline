@@ -143,7 +143,7 @@ const DAT = (() => {
     const channels = [];
     const add = (def, t, v, rate) => {
       const r = DRK.resample(t, v, 0, durationMs, rate);
-      channels.push({ id: channels.length, name: def.name, label: def.label || def.name, code: def.code || '', unit: def.unit,
+      channels.push({ id: channels.length, slot: def.id, name: def.name, label: def.label || def.name, code: def.code || '', unit: def.unit,
         decimals: def.decimals, typ: def.typ || 0, count: r.count, rate: r.rate, data: r.data, valid: r.valid, lo: 0, hi: 0 });
     };
     for (const ch of defs.values()) {
@@ -157,6 +157,7 @@ const DAT = (() => {
     for (const s of sessions) {
       const ok = s.fixes.filter(f => f.fix >= 2 && (f.X || f.Y || f.Z));
       if (!ok.length) continue;
+      s.firstFix = ok[0];
       const off = ok.map(f => f.tick - f.iTOW / 100).sort((a, b) => a - b);
       const base = off[off.length >> 1] - GPS_LATENCY_TICKS;
       for (const f of ok) {
@@ -178,12 +179,15 @@ const DAT = (() => {
       const rate = 1000 / Math.max(20, steps[steps.length >> 1] || 250);
       const hdg = G.hdg.slice();
       for (let k = 1; k < hdg.length; k++) hdg[k] -= Math.round((hdg[k] - hdg[k - 1]) / 360) * 360;   // unwrap
-      const latG = [], lonG = [];
+      const latG = [], lonG = [], slope = [], gyro = [];
       for (let k = 0; k < G.T.length; k++) {
         const a = Math.max(0, k - 1), b = Math.min(G.T.length - 1, k + 1), dt = (G.T[b] - G.T[a]) / 1000;
-        if (dt <= 0 || dt > 1) { latG.push(NaN); lonG.push(NaN); continue; }
+        if (dt <= 0 || dt > 1) { latG.push(NaN); lonG.push(NaN); slope.push(NaN); gyro.push(NaN); continue; }
         lonG.push((G.spd[b] - G.spd[a]) / 3.6 / dt / 9.81);
         latG.push(G.spd[k] / 3.6 * (hdg[b] - hdg[a]) * Math.PI / 180 / dt / 9.81);
+        gyro.push((hdg[b] - hdg[a]) / dt);
+        const run = G.spd[k] / 3.6 * dt;     // the .drk's GPS_Slope and GPS_Gyro, which a .dat doesn't carry
+        slope.push(run > 1 ? Math.atan2(G.alt[b] - G.alt[a], run) * 180 / Math.PI : 0);
       }
       const smooth = arr => arr.map((_, k) => {
         let s = 0, c = 0;
@@ -197,6 +201,8 @@ const DAT = (() => {
       for (let k = 0; k < hc.data.length; k++) if (!isNaN(hc.data[k])) hc.data[k] = (((hc.data[k] + 180) % 360) + 360) % 360 - 180;
       add(gdef('GPS LatAcc', 'g', 2, 3003), G.T, smooth(latG), rate);
       add(gdef('GPS LonAcc', 'g', 2, 3004), G.T, smooth(lonG), rate);
+      add(gdef('GPS Slope', 'deg', 2, 3005), G.T, smooth(slope), rate);
+      add(gdef('GPS Gyro', 'deg/s', 1, 3007), G.T, smooth(gyro), rate);
       add(gdef('GPS Latitude', 'deg', 6, 3010), G.T, G.lat, rate);
       add(gdef('GPS Longitude', 'deg', 6, 3011), G.T, G.lon, rate);
       add(gdef('GPS Altitude', 'm', 0, 0), G.T, G.alt, rate);
@@ -228,9 +234,10 @@ const DAT = (() => {
     const timed = allLaps.filter(l => l.kind === 'lap');
     const best = timed.length ? timed.reduce((a, b) => (b.timeMs < a.timeMs ? b : a)) : null;
 
-    // session date from the first GPS fix (GPS time; 18 leap seconds behind UTC)
-    const date = firstFix && firstFix.week
-      ? new Date(Date.UTC(1980, 0, 6) + firstFix.week * 604800000 + firstFix.iTOW - 18000) : null;
+    // dates from GPS fixes (GPS time; 18 leap seconds behind UTC)
+    const fixDate = f => f && f.week ? new Date(Date.UTC(1980, 0, 6) + f.week * 604800000 + f.iTOW - 18000) : null;
+    const date = fixDate(firstFix);
+    sessions.forEach((s, si) => (outSessions[si].date = fixDate(s.firstFix)));
 
     const file = {
       fileName, format: 'dat', date, durationMs, channels, laps: allLaps, sessions: outSessions, best,
@@ -243,6 +250,7 @@ const DAT = (() => {
     file.headingCh = channels.find(c => c.typ === 3006);
     file.latCh = channels.find(c => c.typ === 3010);
     file.lonCh = channels.find(c => c.typ === 3011);
+    if (G.T.length > 1) file.fixes = { t: G.T, lat: G.lat, lon: G.lon, alt: G.alt };
     return file;
   }
 

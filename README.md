@@ -35,8 +35,10 @@ Then drag in one or more `.drk`, `.dat`, `.xrk`, `.vbo` or `.rcz` files. A Solo 
 - Click a session header to view the **whole session** (handy for temps and battery).
 - Imperial/metric toggle, light/dark theme, and **CSV export** of the selected laps.
 - **RaceRender export**: in the Laps tab, *Export for RaceRender (AiM CSV)* writes each selected lap (or whole session) of a `.drk`
-  as a RaceStudio2-format CSV ("AIM CSV File", 10 Hz, every logger channel plus `GPS_Latitude`/`GPS_Longitude`/`GPS_Elevation` from the `.gpk`),
-  so RaceRender's AiM import reads it directly. No RaceStudio2 needed.
+  or a logger download (`.dat`) as a RaceStudio2-format CSV ("AIM CSV File", 10 Hz, every logger channel plus
+  `GPS_Latitude`/`GPS_Longitude`/`GPS_Elevation`), so RaceRender's AiM import reads it directly. No RaceStudio2 needed.
+  A `.drk` needs its `.gpk` for positions; a `.dat` has its own. Both give the same columns, so one RaceRender project works with either.
+  A `.dat` has no vehicle or driver name, and its altitudes are GPS (ellipsoid) heights, ~30 m off sea level in Texas.
 
 ## Notes and limits
 

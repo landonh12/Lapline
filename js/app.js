@@ -747,7 +747,7 @@ const App = (() => {
     html += `<p class="muted small">Click a lap to open it in Analysis; Ctrl/⌘-click to add it to the comparison. Lap times are the logger's precise line-crossing times, the same ones RaceStudio2 shows.</p>
       <div class="export-row">
         <button class="btn" id="exportCsv">Export selected laps to CSV</button>
-        <button class="btn" id="exportAim" title="One file per selected lap, in RaceStudio2's CSV export format (10 Hz, metric). For .drk files, open the matching .gpk too so it includes GPS positions.">Export for RaceRender (AiM CSV)</button>
+        <button class="btn" id="exportAim" title="One file per selected lap, in RaceStudio2's CSV export format (10 Hz, metric), from a .drk or a logger download (.dat). For a .drk, open the matching .gpk too so it includes GPS positions.">Export for RaceRender (AiM CSV)</button>
       </div>`;
     el.innerHTML = html;
     el.querySelectorAll('tr.click').forEach(tr => tr.onclick = e => {
@@ -807,13 +807,13 @@ const App = (() => {
 
   // One RaceStudio2-style CSV per selected lap, for RaceRender's AiM import.
   function exportAim() {
-    const sel = S.sel.filter(s => s.file.format === 'drk'), notes = [];
-    if (sel.length < S.sel.length) notes.push('AiM CSV export is for RaceStudio2 .drk logs, so laps from other formats were skipped.');
-    const noGps = [...new Set(sel.filter(s => !s.file.gpk).map(s => s.file.fileName))];
-    if (noGps.length) notes.push(`${noGps.join(', ')}: no .gpk opened, so the CSV has no GPS positions.`);
+    const sel = S.sel.filter(s => s.file.format === 'drk' || s.file.format === 'dat'), notes = [];
+    if (sel.length < S.sel.length) notes.push('AiM CSV export is for AiM .drk and .dat logs, so laps from other formats were skipped.');
+    const noGps = [...new Set(sel.filter(s => !s.file.fixes).map(s => s.file.fileName))];
+    if (noGps.length) notes.push(`${noGps.join(', ')}: no GPS positions${noGps.some(n => /\.drk$/i.test(n)) ? ' (open the matching .gpk)' : ''}, so the CSV has none.`);
     if (notes.length) toast(notes.join(' '));
     sel.forEach((s, i) => {
-      const name = s.file.fileName.replace(/\.drk$/i, '') + (s.lap.kind === 'session' ? ` S${s.lap.session}` : ` S${s.lap.session} L${s.lap.lapNo}`) + '.csv';
+      const name = s.file.fileName.replace(/\.(drk|dat)$/i, '') + (s.lap.kind === 'session' ? ` S${s.lap.session}` : ` S${s.lap.session} L${s.lap.lapNo}`) + '.csv';
       setTimeout(() => download(DRK.aimCsv(s.file, s.lap), name), i * 400);   // browsers drop rapid-fire downloads
     });
   }

@@ -105,6 +105,9 @@ What RaceRender's AiM import expects. Windows-1252 (`°` = 0xB0), CRLF line endi
 2. Channel names twice, then units, then column numbers (`"",""`, `"1"`…), each row ending in a trailing comma. Then a blank line.
    Columns: `Time` (sec), `Distance` (km), every `.drk` channel by its 14-char name, then `GPS_Latitude`, `GPS_Longitude` (`°`)
    and `GPS_Elevation` (labelled `cm`, but in metres).
+   From a `.dat`, Lapline writes the same columns RaceStudio2's `.drk` would have: logger channels in configuration slot order
+   (which is the `.drk` order), then `GPS_Speed`, `GPS_Nsat`, `GPS_LatAcc`, `GPS_LonAcc`, `GPS_Slope`, `GPS_Heading`, `GPS_Gyro`,
+   `GPS_Altitude`, `GPS_PosAccuracy`. Slope and gyro (yaw rate) are derived from the fixes; altitudes are ellipsoidal.
 3. Rows on a uniform grid from 0, with a final row exactly at the lap end: time and distance to 3 dp, channels to 6 dp,
    latitude/longitude to 12 dp, elevation to 2 dp. Missing values are written as 0.
 

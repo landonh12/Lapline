@@ -355,14 +355,14 @@ const DRK = (() => {
     file.latCh = file.byName.get('GPS Latitude');
     file.lonCh = file.byName.get('GPS Longitude');
     file.hasGpk = true;
-    file.gpk = gpk;
+    file.fixes = gpk;
     delete file._geoid;
     for (const l of [...file.laps, ...file.sessions.map(s => s.whole)]) { delete l._d; delete l._stats; }
   }
 
-  // Interpolate the raw .gpk arrays at ascending .drk times (ms), at full double precision.
-  function gpkAt(gpk, tms, vals) {
-    const { t } = gpk, out = new Float64Array(tms.length);
+  // Interpolate raw GPS fixes ({t, lat, lon, alt}) at ascending log times (ms), at full double precision.
+  function fixesAt(fixes, tms, vals) {
+    const { t } = fixes, out = new Float64Array(tms.length);
     let j = 0;
     for (let i = 0; i < tms.length; i++) {
       const x = tms[i];
@@ -373,11 +373,12 @@ const DRK = (() => {
     return out;
   }
 
-  // The .gpk heights are above the ellipsoid; RaceStudio2's GPS_Elevation is above sea level, like the logger's
-  // GPS_Altitude channel. Shift by the median difference so the profile stays smooth but reads like RaceStudio2.
+  // GPS heights are above the ellipsoid; RaceStudio2's GPS_Elevation is above sea level, like a .drk's GPS_Altitude
+  // channel. Shift by the median difference so the profile stays smooth but reads like RaceStudio2. A .dat has no
+  // sea-level altitude, so its heights stay ellipsoidal (like its GPS Altitude channel).
   function geoidOffset(file) {
     if (file._geoid != null) return file._geoid;
-    const altCh = file.byName.get('GPS_Altitude'), { t, alt } = file.gpk, d = [];
+    const altCh = file.byName.get('GPS_Altitude'), { t, alt } = file.fixes, d = [];
     if (altCh) {
       for (let i = 0; i < t.length; i += 10) {
         const v = altCh.data[Math.round(t[i] / 1000 * altCh.rate)];
@@ -388,33 +389,54 @@ const DRK = (() => {
     return (file._geoid = d.length ? d[d.length >> 1] : 0);
   }
 
+  // The GPS block RaceStudio2 puts after the logger channels of a .drk, and how to find each in a .dat.
+  const RS2_GPS = [
+    ['GPS_Speed', 'km/h', c => c.typ === 3001], ['GPS_Nsat', '#', c => c.name === 'GPS Nsat'],
+    ['GPS_LatAcc', 'g', c => c.typ === 3003], ['GPS_LonAcc', 'g', c => c.typ === 3004],
+    ['GPS_Slope', 'deg', c => c.typ === 3005], ['GPS_Heading', 'deg', c => c.typ === 3006],
+    ['GPS_Gyro', 'deg/s', c => c.typ === 3007], ['GPS_Altitude', 'm', c => c.name === 'GPS Altitude'],
+    ['GPS_PosAccuracy', 'm', c => c.name === 'GPS PosAccuracy'],
+  ];
+
+  // CSV columns [name, unit, channel]: a .drk's channels as stored; for a .dat, the same columns RaceStudio2's .drk
+  // would have (logger channels in slot order, then its GPS block), so RaceRender projects work with either.
+  function aimColumns(file) {
+    if (file.format !== 'dat') return file.channels.filter(c => c.code !== 'gpk').map(c => [c.name, c.unit || '#', c]);
+    const logger = file.channels.filter(c => c.slot != null).sort((a, b) => a.slot - b.slot);
+    const gps = file.channels.filter(c => c.slot == null);
+    return [...logger.map(c => [c.name, c.unit || '#', c]), ...RS2_GPS.map(([name, unit, is]) => [name, unit, gps.find(is) || null])];
+  }
+
   /*
    * One lap as a RaceStudio2 "AIM CSV File" export (what RaceRender's AiM importer reads): metadata, channel names,
    * units and column numbers, then rows on a uniform timeline whose last row is the lap end. Channel names are the
-   * logger's (14-char) names; GPS_Latitude/Longitude/Elevation come from the .gpk. Encoded as Latin-1 like RS2 (°).
+   * logger's (14-char) names; GPS_Latitude/Longitude/Elevation come from the raw fixes (a .drk's .gpk, a .dat's own).
+   * Encoded as Latin-1 like RS2 (°).
    */
   function aimCsv(file, lap, rate = 10) {
     const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
     const pad = v => String(v).padStart(2, '0');
-    const chs = file.channels.filter(c => c.code !== 'gpk');
+    const chs = aimColumns(file);
     const t = timeline(lap, rate, Float64Array), n = t.length, t0 = lap.startMs / 1000, T = lap.spanMs / 1000;
 
-    const cols = chs.map(c => sample(c, t0, t, c.typ === 3006));
+    const cols = chs.map(([, , c]) => c ? sample(c, t0, t, c.typ === 3006) : new Float32Array(n));
     const v = file.speedCh ? sample(file.speedCh, t0, t) : null;
     const dist = new Float64Array(n);
     if (v) for (let i = 1; i < n; i++) dist[i] = dist[i - 1] + ((v[i - 1] || 0) + (v[i] || 0)) / 2 / 3600 * (t[i] - t[i - 1]);
 
-    const names = ['Time', 'Distance', ...chs.map(c => c.name)];
-    const units = ['sec', 'km', ...chs.map(c => c.unit || '#')];
+    const names = ['Time', 'Distance', ...chs.map(([name]) => name)];
+    const units = ['sec', 'km', ...chs.map(([, unit]) => unit)];
     let gps = null;
-    if (file.gpk) {
+    const fx = file.fixes;
+    if (fx) {
       const tms = Array.from(t, x => lap.startMs + x * 1000), off = geoidOffset(file);
-      gps = [gpkAt(file.gpk, tms, file.gpk.lat), gpkAt(file.gpk, tms, file.gpk.lon), gpkAt(file.gpk, tms, file.gpk.alt).map(h => h + off)];
+      gps = [fixesAt(fx, tms, fx.lat), fixesAt(fx, tms, fx.lon), fixesAt(fx, tms, fx.alt).map(h => h + off)];
       names.push('GPS_Latitude', 'GPS_Longitude', 'GPS_Elevation');
       units.push('°', '°', 'cm');   // RaceStudio2 labels elevation "cm" but writes metres
     }
 
-    const ms = Math.round(lap.timeMs), d = file.date;
+    const ms = Math.round(lap.timeMs);
+    const d = file.sessions.find(x => x.no === lap.session)?.date || file.date;
     const segment = lap.kind === 'session' ? `Session ${lap.session}`
       : `Lap ${lap.lapNo} - ${Math.floor(ms / 60000)}:${((ms % 60000) / 1000).toFixed(3).padStart(6, '0')}`;
     const meta = [

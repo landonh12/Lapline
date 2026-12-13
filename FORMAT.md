@@ -84,8 +84,29 @@ A channel's rate is `count / (duration_ms / 1000)` and sample *k* is at time *k 
 | 0x1E | 3 × f64 | ECEF X, Y, Z (m) of the local reference point |
 | 0x50 | `PSOL` | header; records start at 0x60, 144 bytes each |
 
-`PSOL` record: `PSOL`, u32 time on the `.drk` timeline (ms; sessions back to back like the `.drk`), u16 GPS week, u32 iTOW,
-u8 fix, u8 flags, then f64 east, north, up (m from the reference point), f64 ?, f64 velocity east, north, ... Records are 8 Hz.
+`PSOL` record: `PSOL` (+0x00), u32 time on the `.drk` timeline (+0x04; ms, sessions back to back like the `.drk`), u16 GPS week (+0x08),
+u32 iTOW (+0x0A), u8 fix (+0x0E), u8 flags (+0x0F), then f64 east, north, up (+0x10, +0x18, +0x20; m from the reference point), f64 ?,
+f64 velocity east, north (+0x30, +0x38; m/s), ... Records are 8 Hz.
+
+The `.drk` time is when the logger *received* the fix: on the 125 ms GPS grid, but often 60–250 ms late (1–40 % of fixes),
+in short bursts or in stretches of a few seconds. Logger time minus GPS time is otherwise constant within a session, apart
+from ~25 ppm clock drift, and steps between sessions. Lapline rebuilds each time as GPS time + the minimum offset within
+±10 s, averaged over ±5 s so the offset ramps rather than jumps where a long late stretch ends. Checked against `GPS_Speed`: the `.gpk`
+velocity then matches it with no lag, and speed derived from positions leads it by ~190 ms (that's the receiver's velocity output, not the timeline).
+
+Height above the ellipsoid is the reference point's height + up. RaceStudio2's `GPS_Elevation` is above sea level (like `GPS_Altitude`).
+
+## RaceStudio2 CSV export ("AIM CSV File")
+
+What RaceRender's AiM import expects. Windows-1252 (`°` = 0xB0), CRLF line endings.
+
+1. `"Key","Value"` lines: Format (`AIM CSV File`), Venue, Vehicle, User, Data Source (`AIM Data Logger`), Comment,
+   Date (`mm/dd/yy`), Time (`hh:mm:ss`), Sample Rate (Hz), Duration (s, 3 dp), Segment (`Lap 4 - 2:32.970`). Then a blank line.
+2. Channel names twice, then units, then column numbers (`"",""`, `"1"`…), each row ending in a trailing comma. Then a blank line.
+   Columns: `Time` (sec), `Distance` (km), every `.drk` channel by its 14-char name, then `GPS_Latitude`, `GPS_Longitude` (`°`)
+   and `GPS_Elevation` (labelled `cm`, but in metres).
+3. Rows on a uniform grid from 0, with a final row exactly at the lap end: time and distance to 3 dp, channels to 6 dp,
+   latitude/longitude to 12 dp, elevation to 2 dp. Missing values are written as 0.
 
 # AiM `.xrk` (RaceStudio3) layout
 

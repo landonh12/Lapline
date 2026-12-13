@@ -34,6 +34,9 @@ Then drag in one or more `.drk`, `.dat`, `.xrk`, `.vbo` or `.rcz` files. A Solo 
   Different loggers often put the start/finish line in different places; when both laps have real GPS positions, Lapline re-cuts the compared lap at the reference lap's line (marked ALIGNED) so the traces and time delta line up.
 - Click a session header to view the **whole session** (handy for temps and battery).
 - Imperial/metric toggle, light/dark theme, and **CSV export** of the selected laps.
+- **RaceRender export**: in the Laps tab, *Export for RaceRender (AiM CSV)* writes each selected lap (or whole session) of a `.drk`
+  as a RaceStudio2-format CSV ("AIM CSV File", 10 Hz, every logger channel plus `GPS_Latitude`/`GPS_Longitude`/`GPS_Elevation` from the `.gpk`),
+  so RaceRender's AiM import reads it directly. No RaceStudio2 needed.
 
 ## Notes and limits
 
@@ -45,6 +48,8 @@ Then drag in one or more `.drk`, `.dat`, `.xrk`, `.vbo` or `.rcz` files. A Solo 
 - `.vbo` laps come from the start/finish line in the file's `[laptiming]` section (a `Finish` line too makes it a point-to-point run).
   Without one, the whole log is shown as a single lap. `.vbo` has no standard track or vehicle field; Lapline reads `Track:`, `Vehicle:` and `Driver:` lines from `[comments]` if present.
 - RaceChrono `.rcz` CAN/OBD channel names were identified from a BMW E46 session; unknown channel types show as "Channel <id>". When CAN data arrives late (Bluetooth readers can lag seconds), Lapline estimates the delay from CAN vs GPS speed and shifts it, and says so.
+- `.gpk` fixes are placed by their GPS time rather than the time the logger stored them (fixes often arrive late in bursts),
+  so positions move smoothly. RaceStudio2's own CSV export uses the stored times, so its positions jump around a little.
 - The pre-2006 `.drk` format (non-GPS loggers) isn't supported.
 
 See `FORMAT.md` for the file layout.

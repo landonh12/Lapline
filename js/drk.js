@@ -177,37 +177,47 @@ const DRK = (() => {
     return file;
   }
 
+  // Uniform timeline over a lap (s from lap start); the last sample lands exactly on the lap end.
+  function timeline(lap, rate, Arr = Float32Array) {
+    const T = lap.spanMs / 1000;
+    const n = Math.max(2, Math.ceil(T * rate - 1e-6) + 1);
+    const t = new Arr(n);
+    for (let i = 0; i < n; i++) t[i] = Math.min(i / rate, T);
+    return t;
+  }
+
+  // Linearly interpolate a channel at times t0 + t[i] (s). A missing neighbour falls back to the other one.
+  function sample(ch, t0, t, circular = false) {
+    const n = t.length, out = new Float32Array(n), d = ch.data, r = ch.rate, N = d.length;
+    for (let i = 0; i < n; i++) {
+      const f = (t0 + t[i]) * r;
+      let k = Math.floor(f);
+      if (k >= N - 1) { out[i] = d[N - 1]; continue; }
+      if (k < 0) k = 0;
+      const a = d[k], b = d[k + 1], w = f - k;
+      if (isNaN(a)) out[i] = b;
+      else if (isNaN(b)) out[i] = a;
+      else if (circular && Math.abs(b - a) > 180) {
+        let v = a + ((b - a) - Math.sign(b - a) * 360) * w;
+        if (v > 180) v -= 360; else if (v < -180) v += 360;
+        out[i] = v;
+      } else out[i] = a + (b - a) * w;
+    }
+    return out;
+  }
+
   // Resample one lap onto a uniform timeline and derive distance + a dead-reckoned track.
   function lapData(file, lap) {
     if (lap._d) return lap._d;
-    const rate = file.masterRate, dt = 1 / rate;
-    const T = lap.spanMs / 1000;
-    const n = Math.max(2, Math.ceil(T * rate - 1e-6) + 1);   // last sample lands exactly on the lap end
+    const dt = 1 / file.masterRate;
+    const t = timeline(lap, file.masterRate), n = t.length;
     const t0 = lap.startMs / 1000;
-    const t = new Float32Array(n);
-    for (let i = 0; i < n; i++) t[i] = Math.min(i * dt, T);
     const cache = new Map();
 
     function series(ch, circular = false) {
       if (!ch) return null;
-      if (cache.has(ch.id)) return cache.get(ch.id);
-      const out = new Float32Array(n), d = ch.data, r = ch.rate, N = d.length;
-      for (let i = 0; i < n; i++) {
-        const f = (t0 + t[i]) * r;
-        let k = Math.floor(f);
-        if (k >= N - 1) { out[i] = d[N - 1]; continue; }
-        if (k < 0) k = 0;
-        const a = d[k], b = d[k + 1], w = f - k;
-        if (isNaN(a)) out[i] = b;
-        else if (isNaN(b)) out[i] = a;
-        else if (circular && Math.abs(b - a) > 180) {
-          let v = a + ((b - a) - Math.sign(b - a) * 360) * w;
-          if (v > 180) v -= 360; else if (v < -180) v += 360;
-          out[i] = v;
-        } else out[i] = a + (b - a) * w;
-      }
-      cache.set(ch.id, out);
-      return out;
+      if (!cache.has(ch.id)) cache.set(ch.id, sample(ch, t0, t, circular));
+      return cache.get(ch.id);
     }
 
     const v = series(file.speedCh);
@@ -276,6 +286,7 @@ const DRK = (() => {
    * RaceStudio2 .gpk (saved next to each .drk): "PROV" header with the ECEF reference point (3 doubles at 0x1E),
    * then 144-byte "PSOL" records from 0x60: u32 time on the .drk timeline (ms), u16 GPS week, u32 iTOW, u8 fix,
    * u8 flags, then doubles: east, north, up (m from the reference), ?, v east, v north, ...
+   * Positions are kept as doubles (Float32 would round them to ~0.2 m); alt is height above the ellipsoid.
    */
   function parseGpk(buffer) {
     const u8 = new Uint8Array(buffer), dv = new DataView(buffer);
@@ -287,17 +298,47 @@ const DRK = (() => {
     const lat0 = Math.atan2(Z + ep2 * b * Math.sin(th) ** 3, p - e2 * a * Math.cos(th) ** 3), lon0 = Math.atan2(Y, X);
     const N = a / Math.sqrt(1 - e2 * Math.sin(lat0) ** 2);           // prime vertical radius
     const M = a * (1 - e2) / (1 - e2 * Math.sin(lat0) ** 2) ** 1.5;  // meridian radius
-    const t = [], lat = [], lon = [];
+    const h0 = p / Math.cos(lat0) - N;                               // reference point's ellipsoidal height
+    const t = [], gps = [], lat = [], lon = [], alt = [];
     for (let o = 0x60; o + 0x90 <= u8.length && isTag(o, 'PSOL'); o += 0x90) {
       if (u8[o + 14] < 2) continue;                                  // no 2D/3D fix
       const e = dv.getFloat64(o + 0x10, true), n = dv.getFloat64(o + 0x18, true);
       if (!isFinite(e) || !isFinite(n) || (e === 0 && n === 0)) continue;
       t.push(dv.getUint32(o + 4, true));
+      gps.push(dv.getUint16(o + 8, true) * 604800000 + dv.getUint32(o + 10, true));
       lat.push((lat0 + n / M) * 180 / Math.PI);
       lon.push((lon0 + e / (N * Math.cos(lat0))) * 180 / Math.PI);
+      alt.push(h0 + dv.getFloat64(o + 0x20, true));
     }
     if (t.length < 2) throw new Error('No GPS positions were found in this .gpk file.');
-    return { t, lat, lon };
+    return { t: retime(t, gps), lat, lon, alt };
+  }
+
+  // The stored time is when the logger received each fix, and up to ~40 % of fixes arrive late, in bursts or in
+  // stretches of seconds, which makes positions lurch. The GPS epoch time is exact, so rebuild each time as
+  // epoch + logger offset: the minimum (on-time) offset within ±10 s, then averaged over ±5 s so that where a long
+  // late stretch ends the offset ramps instead of jumping. It drifts ~25 ppm and steps between sessions, which are
+  // back to back on the .drk timeline, so stretches split wherever it jumps.
+  function retime(t, gps) {
+    const off = t.map((x, i) => x - gps[i]), out = new Array(t.length), W = 80, A = 40;
+    for (let s = 0; s < t.length;) {
+      let e = s + 1;
+      while (e < t.length && Math.abs(off[e] - off[e - 1]) < 500) e++;
+      const m = [];
+      for (let i = s; i < e; i++) {
+        let v = Infinity;
+        for (let k = Math.max(s, i - W); k < Math.min(e, i + W + 1); k++) if (off[k] < v) v = off[k];
+        m.push(v);
+      }
+      for (let i = s; i < e; i++) {
+        const a = Math.max(0, i - s - A), b = Math.min(e - s, i - s + A + 1);
+        let sum = 0;
+        for (let k = a; k < b; k++) sum += m[k];
+        out[i] = gps[i] + sum / (b - a);
+      }
+      s = e;
+    }
+    return out;
   }
 
   // Give a .drk real GPS positions from its .gpk; maps then use them instead of dead reckoning.
@@ -314,8 +355,89 @@ const DRK = (() => {
     file.latCh = file.byName.get('GPS Latitude');
     file.lonCh = file.byName.get('GPS Longitude');
     file.hasGpk = true;
+    file.gpk = gpk;
+    delete file._geoid;
     for (const l of [...file.laps, ...file.sessions.map(s => s.whole)]) { delete l._d; delete l._stats; }
   }
 
-  return { parse, lapData, resample, parseGpk, attachGps, converter, unitFor, alignCrossings, PRETTY };
+  // Interpolate the raw .gpk arrays at ascending .drk times (ms), at full double precision.
+  function gpkAt(gpk, tms, vals) {
+    const { t } = gpk, out = new Float64Array(tms.length);
+    let j = 0;
+    for (let i = 0; i < tms.length; i++) {
+      const x = tms[i];
+      while (j < t.length - 2 && t[j + 1] <= x) j++;
+      const w = Math.max(0, Math.min(1, (x - t[j]) / (t[j + 1] - t[j] || 1)));
+      out[i] = vals[j] + (vals[j + 1] - vals[j]) * w;
+    }
+    return out;
+  }
+
+  // The .gpk heights are above the ellipsoid; RaceStudio2's GPS_Elevation is above sea level, like the logger's
+  // GPS_Altitude channel. Shift by the median difference so the profile stays smooth but reads like RaceStudio2.
+  function geoidOffset(file) {
+    if (file._geoid != null) return file._geoid;
+    const altCh = file.byName.get('GPS_Altitude'), { t, alt } = file.gpk, d = [];
+    if (altCh) {
+      for (let i = 0; i < t.length; i += 10) {
+        const v = altCh.data[Math.round(t[i] / 1000 * altCh.rate)];
+        if (isFinite(v)) d.push(v - alt[i]);
+      }
+    }
+    d.sort((a, b) => a - b);
+    return (file._geoid = d.length ? d[d.length >> 1] : 0);
+  }
+
+  /*
+   * One lap as a RaceStudio2 "AIM CSV File" export (what RaceRender's AiM importer reads): metadata, channel names,
+   * units and column numbers, then rows on a uniform timeline whose last row is the lap end. Channel names are the
+   * logger's (14-char) names; GPS_Latitude/Longitude/Elevation come from the .gpk. Encoded as Latin-1 like RS2 (°).
+   */
+  function aimCsv(file, lap, rate = 10) {
+    const q = s => `"${String(s ?? '').replace(/"/g, '""')}"`;
+    const pad = v => String(v).padStart(2, '0');
+    const chs = file.channels.filter(c => c.code !== 'gpk');
+    const t = timeline(lap, rate, Float64Array), n = t.length, t0 = lap.startMs / 1000, T = lap.spanMs / 1000;
+
+    const cols = chs.map(c => sample(c, t0, t, c.typ === 3006));
+    const v = file.speedCh ? sample(file.speedCh, t0, t) : null;
+    const dist = new Float64Array(n);
+    if (v) for (let i = 1; i < n; i++) dist[i] = dist[i - 1] + ((v[i - 1] || 0) + (v[i] || 0)) / 2 / 3600 * (t[i] - t[i - 1]);
+
+    const names = ['Time', 'Distance', ...chs.map(c => c.name)];
+    const units = ['sec', 'km', ...chs.map(c => c.unit || '#')];
+    let gps = null;
+    if (file.gpk) {
+      const tms = Array.from(t, x => lap.startMs + x * 1000), off = geoidOffset(file);
+      gps = [gpkAt(file.gpk, tms, file.gpk.lat), gpkAt(file.gpk, tms, file.gpk.lon), gpkAt(file.gpk, tms, file.gpk.alt).map(h => h + off)];
+      names.push('GPS_Latitude', 'GPS_Longitude', 'GPS_Elevation');
+      units.push('°', '°', 'cm');   // RaceStudio2 labels elevation "cm" but writes metres
+    }
+
+    const ms = Math.round(lap.timeMs), d = file.date;
+    const segment = lap.kind === 'session' ? `Session ${lap.session}`
+      : `Lap ${lap.lapNo} - ${Math.floor(ms / 60000)}:${((ms % 60000) / 1000).toFixed(3).padStart(6, '0')}`;
+    const meta = [
+      ['Format', 'AIM CSV File'], ['Venue', file.meta.track], ['Vehicle', file.meta.vehicle], ['User', file.meta.driver],
+      ['Data Source', 'AIM Data Logger'], ['Comment', ''],
+      ['Date', d ? `${pad(d.getMonth() + 1)}/${pad(d.getDate())}/${pad(d.getFullYear() % 100)}` : ''],
+      ['Time', d ? `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}` : ''],
+      ['Sample Rate', rate], ['Duration', T.toFixed(3)], ['Segment', segment],
+    ];
+    const lines = meta.map(([k, val]) => `${q(k)},${q(val)}`);
+    lines.push('', names.map(q).join(',') + ',', names.map(q).join(',') + ',', units.map(q).join(',') + ',',
+      names.map((_, i) => q(i < 2 ? '' : i - 1)).join(',') + ',', '');
+    const num = (x, k) => (isNaN(x) ? 0 : x).toFixed(k);
+    for (let i = 0; i < n; i++) {
+      const row = [t[i].toFixed(3), dist[i].toFixed(3)];
+      for (const c of cols) row.push(num(c[i], 6));
+      if (gps) row.push(num(gps[0][i], 12), num(gps[1][i], 12), num(gps[2][i], 2));
+      lines.push(row.join(','));
+    }
+    const s = lines.join('\r\n') + '\r\n', bytes = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); bytes[i] = c < 256 ? c : 63; }
+    return bytes;
+  }
+
+  return { parse, lapData, resample, parseGpk, attachGps, converter, unitFor, alignCrossings, PRETTY, aimCsv };
 })();

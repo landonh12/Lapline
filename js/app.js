@@ -745,7 +745,10 @@ const App = (() => {
       html += '</tbody></table></div>';
     }
     html += `<p class="muted small">Click a lap to open it in Analysis; Ctrl/⌘-click to add it to the comparison. Lap times are the logger's precise line-crossing times, the same ones RaceStudio2 shows.</p>
-      <button class="btn" id="exportCsv">Export selected laps to CSV</button>`;
+      <div class="export-row">
+        <button class="btn" id="exportCsv">Export selected laps to CSV</button>
+        <button class="btn" id="exportAim" title="One file per selected lap, in RaceStudio2's CSV export format (10 Hz, metric). For .drk files, open the matching .gpk too so it includes GPS positions.">Export for RaceRender (AiM CSV)</button>
+      </div>`;
     el.innerHTML = html;
     el.querySelectorAll('tr.click').forEach(tr => tr.onclick = e => {
       const f = S.files[+tr.dataset.f], l = f.laps[+tr.dataset.l];
@@ -754,6 +757,7 @@ const App = (() => {
       if (!additive) { S.tab = 'analysis'; renderAll(); }
     });
     $('#exportCsv').onclick = exportCsv;
+    $('#exportAim').onclick = exportAim;
   }
 
   /* ---------- channels tab ---------- */
@@ -783,19 +787,44 @@ const App = (() => {
       const chs = s.file.channels.filter(c => c.valid);
       if (!lines.length) lines.push(['Lap', 'Time (s)', `Distance (${S.units === 'imperial' ? 'ft' : 'm'})`, ...chs.map(c => `${c.label} (${unitOf(c)})`)].map(csvq).join(','));
       const cols = chs.map(c => { const a = d.series(c), f = cvt(c); return f ? a.map(f) : a; });
+      // a whole session gets the number of the lap each row falls in
+      const laps = s.lap.kind === 'session' ? s.file.sessions.find(x => x.no === s.lap.session).laps : null;
+      let j = 0;
       for (let i = 0; i < d.n; i++) {
-        lines.push([lapName(s), d.t[i].toFixed(3), (S.units === 'imperial' ? d.dist[i] * 3.28084 : d.dist[i]).toFixed(1),
+        let lap = lapName(s);
+        if (laps) {
+          const ms = s.lap.startMs + d.t[i] * 1000;
+          while (j < laps.length - 1 && ms >= laps[j + 1].startMs) j++;
+          lap = laps[j].lapNo;
+        }
+        lines.push([lap, d.t[i].toFixed(3), (S.units === 'imperial' ? d.dist[i] * 3.28084 : d.dist[i]).toFixed(1),
           ...cols.map((a, k) => isNaN(a[i]) ? '' : a[i].toFixed(chs[k].decimals + 1))].map(csvq).join(','));
       }
     }
-    const blob = new Blob([lines.join('\r\n')], { type: 'text/csv' });
+    download(lines.join('\r\n'), (S.sel[0]?.file.fileName || 'laps').replace(/\.(drk|dat|xrk|vbo|rcz)$/i, '') + '_laps.csv');
+  }
+  const csvq = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+
+  // One RaceStudio2-style CSV per selected lap, for RaceRender's AiM import.
+  function exportAim() {
+    const sel = S.sel.filter(s => s.file.format === 'drk'), notes = [];
+    if (sel.length < S.sel.length) notes.push('AiM CSV export is for RaceStudio2 .drk logs, so laps from other formats were skipped.');
+    const noGps = [...new Set(sel.filter(s => !s.file.gpk).map(s => s.file.fileName))];
+    if (noGps.length) notes.push(`${noGps.join(', ')}: no .gpk opened, so the CSV has no GPS positions.`);
+    if (notes.length) toast(notes.join(' '));
+    sel.forEach((s, i) => {
+      const name = s.file.fileName.replace(/\.drk$/i, '') + (s.lap.kind === 'session' ? ` S${s.lap.session}` : ` S${s.lap.session} L${s.lap.lapNo}`) + '.csv';
+      setTimeout(() => download(DRK.aimCsv(s.file, s.lap), name), i * 400);   // browsers drop rapid-fire downloads
+    });
+  }
+
+  function download(data, name) {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = (S.sel[0]?.file.fileName || 'laps').replace(/\.(drk|dat|xrk|vbo|rcz)$/i, '') + '_laps.csv';
+    a.href = URL.createObjectURL(new Blob([data], { type: 'text/csv' }));
+    a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   }
-  const csvq = v => /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
 
   /* ---------- download from the logger (WebUSB) ---------- */
   let usb = null;   // { solo, cfg, info, list, buf, name }

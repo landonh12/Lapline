@@ -160,6 +160,13 @@ code, .mono { font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospac
 .readout tr:hover td { color: var(--accent); }
 .readout tr.pick { cursor: pointer; }
 
+.turn-bar { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 12px; }
+.turn-bar > span { margin-right: 4px; }
+.turn-btn { min-width: 28px; padding: 3px 7px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel);
+  color: var(--text); font-family: inherit; font-size: 12px; font-weight: 600; line-height: 1.3; font-variant-numeric: tabular-nums; cursor: pointer; }
+.turn-btn:hover { border-color: var(--muted); }
+.turn-btn.active { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.turn-btn.all { margin-left: 4px; font-weight: 500; }
 .chart-toolbar { display: flex; align-items: center; gap: 10px; margin: 14px 0 8px; flex-wrap: wrap; }
 .legend { display: flex; gap: 14px; flex-wrap: wrap; }
 .legend .item { display: flex; align-items: center; gap: 6px; font-weight: 600; }
@@ -209,7 +216,15 @@ table.data tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 /* Track card: satellite imagery under the track canvas, which then only draws (the map gets the mouse) */
 .map-tools { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .map-tools #mapHint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#mapBox.sat { margin: 6px 8px 8px; border-radius: 8px; overflow: hidden; }
+.pt-toggle { display: inline-flex; align-items: center; gap: 3px; padding: 3px 8px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--muted); font-family: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; }
+.pt-toggle:hover { color: var(--text); }
+.pt-toggle.active { color: var(--text); background: var(--panel-2); border-color: var(--muted); }
+.pt-toggle .pt { width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; opacity: .55; }
+.pt-toggle.active .pt { opacity: 1; }
+.pt-toggle .pt.b { border-top: 7px solid #ef4444; }
+.pt-toggle .pt.t { border-bottom: 7px solid #22c55e; margin-right: 3px; }
+#mapBox.sat {margin: 6px 8px 8px; border-radius: 8px; overflow: hidden; }
 #trackSat { position: absolute; inset: 0; z-index: 0; background: #1b1f24; }
 #mapBox.sat canvas { z-index: 1; pointer-events: none; }
 .leaflet-container { font: inherit; }

@@ -53,6 +53,7 @@
         <div class="top-row">
           <div class="card map-card">
             <div class="card-h"><span>Track</span><span class="map-tools"><span class="muted small" id="mapHint">colored by speed</span>
+              <button class="pt-toggle" id="pedalBtn" aria-pressed="false"><i class="pt b"></i><i class="pt t"></i>Brake/throttle</button>
               <span class="seg" id="mapMode" title="Track background"><button data-v="sat">Satellite</button><button data-v="plain">Plain</button></span></span></div>
             <div class="canvas-box" id="mapBox"><div id="trackSat" hidden></div><canvas id="mapCanvas"></canvas></div>
           </div>
@@ -65,6 +66,7 @@
             <div class="readout" id="readout"></div>
           </div>
         </div>
+        <div class="turn-bar" id="turnBar" hidden></div>
         <div class="chart-toolbar">
           <div class="legend" id="lapLegend"></div>
           <div class="spacer"></div>

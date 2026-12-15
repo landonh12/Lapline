@@ -20,6 +20,7 @@ const App = (() => {
     cursor: null,
     panes: store.get('panes', null),
     trackSat: store.get('trackSat', true),   // satellite imagery under the Track card
+    showPedals: store.get('pedals', false),  // braking / on-throttle points on the Track card
     traces: [],
     full: [0, 1],
   };
@@ -284,7 +285,7 @@ const App = (() => {
     renderSidebar();
     if (!has) return;
     buildTraces();
-    if (S.tab === 'analysis') { renderLegend($('#lapLegend')); renderPanes($('#panes'), S.panes); buildReadout(); renderTrackSat(); schedule(); }
+    if (S.tab === 'analysis') { renderLegend($('#lapLegend')); renderPanes($('#panes'), S.panes); buildReadout(); renderTrackSat(); renderPedalBtn(); renderTurns(); schedule(); }
     if (S.tab === 'laps') renderLaps();
     if (S.tab === 'channels') renderChannels();
   }
@@ -541,6 +542,12 @@ const App = (() => {
       ref: { x: rp.x, y: rp.y, v: spd ? ref.d.series(spd) : null, xs: ref.xs },
       others: S.traces.slice(1).filter(t => t.sel.lap.kind !== 'session').map(t => ({ ...pos(t), color: t.sel.color })),
       view: viewRange(), full: S.full, fmtV: speedFmt, sat: onSat,
+      marks: pedalMarks(pos),
+      markNames: (({ thr }) => ({ brake: 'Brake', throttle: thr ? 'Throttle' : 'Accel' }))(pedalChannels(ref.sel.file)),
+      labels: refTurns().map(t => {
+        const s = ref.d.dist[t.apex], at = m => Math.min(ref.d.n - 1, Charts.lowerBound(ref.d.dist, m));
+        return { i: t.apex, i0: at(s - 15), i1: at(s + 15), text: String(t.no), dir: t.dir };
+      }),
       project: onSat ? (lon, lat) => { const p = sat.map.latLngToContainerPoint([lat, lon]); return [p.x, p.y]; } : null,
       cursors: S.cursor == null ? [] : S.traces.map(t => {
         const p = pos(t);
@@ -601,7 +608,7 @@ const App = (() => {
 
   function drawAll() {
     if (!S.files.length) return;
-    if (S.tab === 'analysis') { drawPanes(); drawMapGG(); updateReadout(); }
+    if (S.tab === 'analysis') { drawPanes(); drawMapGG(); updateReadout(); updateTurns(); }
   }
 
   /* ---------- track card: satellite imagery ---------- */
@@ -633,6 +640,192 @@ const App = (() => {
     const raw = f.latCh.data, r = f.latCh.rate, lapStart = (tr.aligned || tr.sel.lap).startMs / 1000;
     for (let i = 0; i < x.length; i++) if (isNaN(raw[Math.round((lapStart + tr.d.t[i]) * r)])) x[i] = y[i] = NaN;
     return (tr.d.gps = { x, y });
+  }
+
+  /* ---------- turns ---------- */
+  // Corners of a lap from the curvature of its path, numbered from the start/finish line:
+  // [{ no, dir: 'L'|'R', apex (sample index), vmin, from, to }], from/to in metres along the lap and spanning the
+  // braking zone (back to the last speed peak before the turn) to the exit.
+  function findTurns(d, spd) {
+    if (d.turns) return d.turns;
+    d.turns = [];
+    if (!d.x || d.len < 300) return d.turns;
+    const STEP = 5, n = Math.floor(d.len / STEP) + 1;
+    const px = new Float64Array(n), py = new Float64Array(n), sv = new Float64Array(n), idx = new Int32Array(n);
+    for (let k = 0, j = 0; k < n; k++) {   // path resampled every 5 m
+      const s = k * STEP;
+      while (j < d.n - 2 && d.dist[j + 1] < s) j++;
+      const f = Math.max(0, Math.min(1, (s - d.dist[j]) / ((d.dist[j + 1] - d.dist[j]) || 1)));
+      px[k] = d.x[j] + (d.x[j + 1] - d.x[j]) * f; py[k] = d.y[j] + (d.y[j + 1] - d.y[j]) * f;
+      sv[k] = spd ? spd[j] + (spd[j + 1] - spd[j]) * f : NaN;
+      idx[k] = f < 0.5 ? j : j + 1;
+    }
+    // heading over a 20 m chord (x east, y north; increasing = turning right), unwrapped, then curvature in rad/m
+    const W = 2, hd = new Float64Array(n);
+    for (let k = 0; k < n; k++) {
+      const a = Math.max(0, k - W), b = Math.min(n - 1, k + W);
+      hd[k] = Math.atan2(px[b] - px[a], py[b] - py[a]);
+      if (k) hd[k] -= Math.round((hd[k] - hd[k - 1]) / (2 * Math.PI)) * 2 * Math.PI;
+    }
+    const kap = new Float64Array(n);
+    for (let k = 0; k < n; k++) {
+      let s = 0, c = 0;
+      for (let q = Math.max(1, k - 3); q <= Math.min(n - 2, k + 3); q++) { s += (hd[q + 1] - hd[q - 1]) / (2 * STEP); c++; }
+      kap[k] = c ? s / c : 0;
+    }
+    // runs tighter than a 400 m radius, merging same-direction runs less than 40 m apart
+    const K = 1 / 400, runs = [];
+    for (let k = 0; k < n; k++) {
+      if (Math.abs(kap[k]) < K) continue;
+      const sign = Math.sign(kap[k]), last = runs[runs.length - 1];
+      if (last && last.sign === sign && k - last.k1 <= 40 / STEP) last.k1 = k;
+      else runs.push({ sign, k0: k, k1: k });
+    }
+    const turns = runs.filter(r => Math.abs(hd[Math.min(n - 1, r.k1 + 1)] - hd[Math.max(0, r.k0 - 1)]) >= 25 * Math.PI / 180);
+    turns.forEach((r, t) => {
+      let ka = r.k0;   // apex: slowest point (or tightest without a speed channel)
+      for (let k = r.k0; k <= r.k1; k++) if (spd ? sv[k] < sv[ka] : Math.abs(kap[k]) > Math.abs(kap[ka])) ka = k;
+      // back through the braking zone to the fastest point in the 350 m before the turn (the latest one on a flat
+      // top speed), but not past the previous apex
+      const floor = t ? turns[t - 1].ka : 0;
+      let k0 = Math.max(floor, r.k0 - 16);
+      if (spd) {
+        for (let k = r.k0, top = -Infinity; k >= Math.max(floor, r.k0 - 350 / STEP); k--) if (sv[k] > top + 0.5) { top = sv[k]; k0 = k; }
+        k0 = Math.max(floor, k0 - 2);
+      }
+      r.ka = ka;
+      d.turns.push({ no: t + 1, dir: r.sign > 0 ? 'R' : 'L', apex: idx[ka], vmin: sv[ka],
+        from: k0 * STEP, to: Math.min(d.len, (r.k1 + 12) * STEP) });
+    });
+    return d.turns;
+  }
+  // the reference lap's turns (only for a timed lap: out/in laps include the pit lane)
+  function refTurns() {
+    const ref = S.traces[0];
+    if (!ref || ref.sel.lap.kind !== 'lap') return [];
+    const spd = ref.sel.file.speedCh;
+    return findTurns(ref.d, spd ? ref.d.series(spd) : null);
+  }
+  const turnRange = (ref, t) => [Charts.valueAt(ref.d.dist, ref.xs, t.from), Charts.valueAt(ref.d.dist, ref.xs, t.to)];
+  function renderTurns() {
+    const bar = $('#turnBar'), turns = refTurns();
+    bar.hidden = !turns.length;
+    if (!turns.length) return;
+    bar.innerHTML = '<span class="muted small">Turn</span>' + turns.map((t, k) =>
+      `<button class="turn-btn" data-k="${k}" title="Turn ${t.no} · ${t.dir === 'R' ? 'right' : 'left'}${isNaN(t.vmin) ? '' : ' · min ' + speedFmt(t.vmin)}">${t.no}</button>`).join('') +
+      '<button class="turn-btn all" data-k="-1" title="Whole lap">All</button>';
+    bar.querySelectorAll('button').forEach(b => b.onclick = () => {
+      const k = +b.dataset.k;
+      if (k < 0 || b.classList.contains('active')) { S.view = null; schedule(); return; }   // clicking the active turn zooms out
+      const [a, c] = turnRange(S.traces[0], turns[k]);
+      setView(a, c);
+    });
+  }
+  function updateTurns() {
+    const bar = $('#turnBar');
+    if (bar.hidden || !S.traces[0]) return;
+    const turns = refTurns(), [v0, v1] = viewRange(), tol = (S.full[1] - S.full[0]) * 1e-4;
+    bar.querySelectorAll('button').forEach(b => {
+      const k = +b.dataset.k;
+      const on = k < 0 ? !S.view : !!S.view && turns[k] && (([a, c]) => Math.abs(a - v0) < tol + 1e-6 && Math.abs(c - v1) < tol + 1e-6)(turnRange(S.traces[0], turns[k]));
+      b.classList.toggle('active', on);
+    });
+  }
+
+  /* ---------- braking and on-throttle points ---------- */
+  // the driver's pedal channels, by name: throttle prefers the pedal/grip position over the throttle body (TPS)
+  function pedalChannels(f) {
+    if (f._pedals) return f._pedals;
+    const find = (re, not) => f.channels.find(c => c.valid && re.test(c.name) && !(not && not.test(c.name)));
+    return (f._pedals = {
+      thr: find(/PEDAL|PPS|THROTTLE|GAS/i, /BRAKE|CLUTCH/i) || find(/TPS/i),
+      brk: find(/BRAKE|BRK/i, /TEMP|TMP|WEAR|BIAS/i),
+    });
+  }
+  const rangeOf = a => { let lo = Infinity, hi = -Infinity; for (const x of a) { if (x < lo) lo = x; if (x > hi) hi = x; } return [lo, hi]; };
+
+  // Braking zones come from the speed trace (sustained deceleration beyond 0.3 g that loses 8 km/h or more). In each:
+  // the braking point is where the brake channel rises (a zone where it doesn't is a lift, and gets no marker) or,
+  // without one, where the deceleration starts; the on-throttle point is where the throttle comes back on after it
+  // or, without a throttle channel, where the speed starts rising again. Sample indexes into the lap.
+  function pedalPoints(tr) {
+    const d = tr.d;
+    if (d.pedals) return d.pedals;
+    const f = tr.sel.file, out = (d.pedals = { brake: [], throttle: [] });
+    const v = f.speedCh && d.series(f.speedCh);
+    if (!v) return out;
+    const { thr, brk } = pedalChannels(f), n = d.n, t = d.t;
+    const level = ch => {   // the channel on this lap, scaled 0..1 between its lap min and max (null if it doesn't move)
+      if (!ch) return null;
+      const a = d.series(ch), [lo, hi] = rangeOf(a);
+      return hi - lo > 1e-6 ? Array.from(a, x => (x - lo) / (hi - lo)) : null;
+    };
+    const B = level(brk), T = level(thr);
+    const w = Math.max(1, Math.round(0.2 / d.dt)), acc = new Float32Array(n);   // longitudinal g from speed, over 0.4 s
+    for (let i = 0; i < n; i++) { const a = Math.max(0, i - w), b = Math.min(n - 1, i + w); acc[i] = (v[b] - v[a]) / 3.6 / ((t[b] - t[a]) || 1) / 9.81; }
+    const zones = [];
+    for (let i = 0; i < n; i++) {
+      if (!(acc[i] < -0.3)) continue;
+      let j = i, o = i, vmin = v[i];
+      while (j + 1 < n && acc[j + 1] < -0.15) { j++; if (v[j] < vmin) vmin = v[j]; }
+      while (o > 0 && acc[o - 1] < -0.05 && t[i] - t[o - 1] < 1.5) o--;   // back to where the slowing starts
+      if (t[j] - t[i] >= 0.4 && v[o] - vmin >= 8) zones.push({ o, j });
+      i = j;
+    }
+    zones.forEach((z, k) => {
+      const end = k + 1 < zones.length ? zones[k + 1].o : n - 1;
+      let bp = z.o;
+      if (B) {
+        bp = -1;
+        for (let i = Math.max(0, Math.round(z.o - 1 / d.dt)); i <= z.j; i++) if (B[i] >= 0.1 && !(B[i - 1] >= 0.1)) { bp = i; break; }
+        if (bp < 0) return;   // no brake: a lift
+      }
+      out.brake.push(bp);
+      // Back on the throttle: held open for 0.3 s, so downshift blips under braking don't count, and looked for only
+      // once the brake is released (or, without a brake channel, from shortly before the deceleration ends).
+      let tp = -1;
+      const hold = Math.max(1, Math.round(0.3 / d.dt));
+      const held = (i, ok) => { for (let q = i; q < Math.min(n, i + hold); q++) if (!ok(q)) return false; return true; };
+      let from = Math.max(bp, z.j - Math.round(0.5 / d.dt));
+      if (B) { from = bp; while (from < end && !(B[from] < 0.05)) from++; }
+      if (T) {
+        let low = false, kmin = from;
+        for (let i = bp; i < from; i++) if (T[i] <= 0.1) low = true;
+        for (let i = from; i < end; i++) {
+          if (T[i] < T[kmin]) kmin = i;
+          if (T[i] <= 0.1) low = true;
+          else if (low && T[i] >= 0.2 && held(i, q => T[q] >= 0.2)) { tp = i; break; }
+        }
+        if (tp < 0 && !low) for (let i = kmin; i < end; i++) if (held(i, q => T[q] >= T[kmin] + 0.1)) { tp = i; break; }   // part lift
+      } else {
+        for (let i = Math.max(from, z.j); i < end - hold; i++) if (acc[i] > 0.05 && held(i, q => acc[q] > 0)) { tp = i; break; }
+      }
+      if (tp >= 0) out.throttle.push(tp);
+    });
+    return out;
+  }
+  // markers for the Track card: every compared lap, ringed in its lap color when there's more than one
+  function pedalMarks(pos) {
+    if (!S.showPedals) return [];
+    const laps = S.traces.filter(t => t.sel.lap.kind !== 'session'), multi = laps.length > 1, marks = [];
+    for (const tr of laps) {
+      const p = pos(tr);
+      if (!p) continue;
+      const pp = pedalPoints(tr), ring = multi ? tr.sel.color : null;
+      for (const i of pp.brake) marks.push({ x: p.x[i], y: p.y[i], at: tr.xs[i], kind: 'brake', ring });
+      for (const i of pp.throttle) marks.push({ x: p.x[i], y: p.y[i], at: tr.xs[i], kind: 'throttle', ring });
+    }
+    return marks;
+  }
+  function renderPedalBtn() {
+    const btn = $('#pedalBtn'), f = S.sel[0]?.file;
+    btn.classList.toggle('active', S.showPedals);
+    btn.setAttribute('aria-pressed', S.showPedals);
+    if (!f) return;
+    const { thr, brk } = pedalChannels(f);
+    btn.title = 'Show braking (▼) and on-throttle (▲) points on the track\n' +
+      `Braking: ${brk ? `where ${brk.label} rises` : 'where the car starts slowing (no brake channel)'}\n` +
+      `Throttle: ${thr ? `where ${thr.label} comes back on` : 'where the speed starts rising again (no throttle channel)'}`;
   }
 
   // satellite under the Track card when the reference lap has positions, the map library loaded and the toggle is on
@@ -1047,6 +1240,7 @@ const App = (() => {
     });
     box.addEventListener('gestureend', () => { pinch = null; });
     box.addEventListener('dblclick', () => { if (satActive()) { sat.viewKey = ''; schedule(); } });   // fit again
+    $('#pedalBtn').onclick = () => { S.showPedals = !S.showPedals; store.set('pedals', S.showPedals); renderPedalBtn(); schedule(); };
     document.querySelectorAll('#mapMode button').forEach(b => b.onclick = () => {
       S.trackSat = b.dataset.v === 'sat'; store.set('trackSat', S.trackSat);
       renderTrackSat(); schedule();

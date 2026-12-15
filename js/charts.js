@@ -236,6 +236,53 @@ const Charts = (() => {
       ctx.beginPath(); ctx.rect(sx - 4, sy - 4, 8, 8); ctx.fill(); ctx.stroke();
     }
 
+    // braking (▼ red) and on-throttle (▲ green) points, ringed in their lap's color when laps are compared
+    const tri = (a, b, down, s = 6) => {
+      ctx.beginPath();
+      if (down) { ctx.moveTo(a - s, b - s * 0.8); ctx.lineTo(a + s, b - s * 0.8); ctx.lineTo(a, b + s); }
+      else { ctx.moveTo(a - s, b + s * 0.8); ctx.lineTo(a + s, b + s * 0.8); ctx.lineTo(a, b - s); }
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+    };
+    const MARK = { brake: '#ef4444', throttle: '#22c55e' };
+    for (const m of o.marks || []) {
+      if (isNaN(m.x) || isNaN(m.y)) continue;
+      const [a, b] = P(m.x, m.y);
+      ctx.globalAlpha = zoomed && (m.at < o.view[0] || m.at > o.view[1]) ? 0.3 : 1;
+      ctx.fillStyle = MARK[m.kind];
+      ctx.strokeStyle = m.ring || (o.sat ? '#fff' : css('--panel')); ctx.lineWidth = m.ring ? 2 : 1.5;
+      tri(a, b, m.kind === 'brake');
+    }
+    ctx.globalAlpha = 1;
+    if (o.marks && o.marks.length && o.markNames) {
+      ctx.font = '10px system-ui'; ctx.textAlign = 'left'; ctx.textBaseline = 'middle';
+      const nb = o.markNames.brake, nt = o.markNames.throttle, wb = ctx.measureText(nb).width, wt = ctx.measureText(nt).width;
+      const lx = 12, ly = h - 14, wTot = 14 + wb + 12 + 14 + wt;
+      if (o.sat) {
+        ctx.fillStyle = 'rgba(0,0,0,.55)';
+        ctx.beginPath(); ctx.roundRect ? ctx.roundRect(lx - 6, ly - 10, wTot + 12, 20, 6) : ctx.rect(lx - 6, ly - 10, wTot + 12, 20); ctx.fill();
+      }
+      ctx.lineWidth = 1; ctx.strokeStyle = o.sat ? '#fff' : css('--panel');
+      ctx.fillStyle = MARK.brake; tri(lx + 5, ly, true, 4.5);
+      ctx.fillStyle = MARK.throttle; tri(lx + 14 + wb + 12 + 5, ly, false, 4.5);
+      ctx.fillStyle = o.sat ? '#e5e7eb' : css('--muted');
+      ctx.fillText(nb, lx + 14, ly); ctx.fillText(nt, lx + 14 + wb + 12 + 14, ly);
+    }
+
+    // turn numbers, just outside each corner (i = apex sample, i0/i1 = samples either side for the direction of travel)
+    ctx.font = 'bold 10px system-ui'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    for (const lb of o.labels || []) {
+      const { i, i0, i1 } = lb;
+      if ([i, i0, i1].some(k => isNaN(x[k]) || isNaN(y[k]))) continue;
+      const [ax, ay] = P(x[i0], y[i0]), [bx, by] = P(x[i1], y[i1]), [cx, cy] = P(x[i], y[i]);
+      if (cx < 0 || cy < 0 || cx > w || cy > h) continue;   // corner off-screen (zoomed map)
+      const l =Math.hypot(bx - ax, by - ay) || 1, vx = (bx - ax) / l, vy = (by - ay) / l;
+      const s = lb.dir === 'R' ? 1 : -1;   // the outside of a right turn is to the left of the direction of travel
+      const lx = Math.max(9, Math.min(w - 9, cx + s * vy * 15)), ly = Math.max(9, Math.min(h - 9, cy - s * vx * 15));
+      ctx.fillStyle = o.sat ? 'rgba(0,0,0,.72)' : css('--panel'); ctx.strokeStyle = o.sat ? 'rgba(255,255,255,.75)' : css('--muted'); ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(lx, ly, 8, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = o.sat ? '#fff' : css('--text'); ctx.fillText(lb.text, lx, ly + 0.5);
+    }
+
     for (const c of o.cursors) {
       if (c.x == null || isNaN(c.x) || isNaN(c.y)) continue;
       const [a, b] = P(c.x, c.y);

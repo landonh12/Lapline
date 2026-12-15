@@ -163,8 +163,10 @@ const Charts = (() => {
   }
 
   /*
-   * o: { ref:{x,y,v,xs}, others:[{x,y,color}], view:[x0,x1], full:[x0,x1], cursors:[{x,y,color}] }
-   * returns a transform for hit-testing
+   * o: { ref:{x,y,v,xs}, others:[{x,y,color}], view:[x0,x1], full:[x0,x1], cursors:[{x,y,color}], fmtV,
+   *      project?, sat? }
+   * project(x, y) → [px, py] places points on something underneath (the satellite map: x = longitude, y = latitude);
+   * without it the lap is fitted to the canvas. NaN points break the line. Returns a transform for hit-testing.
    */
   function drawMap(canvas, o) {
     const { ctx, w, h } = setup(canvas);
@@ -174,29 +176,41 @@ const Charts = (() => {
       ctx.fillText('No GPS heading channel in this file', w / 2, h / 2);
       return null;
     }
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (let i = 0; i < x.length; i++) {
-      if (x[i] < minX) minX = x[i]; if (x[i] > maxX) maxX = x[i];
-      if (y[i] < minY) minY = y[i]; if (y[i] > maxY) maxY = y[i];
+    let P = o.project;
+    if (!P) {
+      let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+      for (let i = 0; i < x.length; i++) {
+        if (x[i] < minX) minX = x[i]; if (x[i] > maxX) maxX = x[i];
+        if (y[i] < minY) minY = y[i]; if (y[i] > maxY) maxY = y[i];
+      }
+      const pad = 18, sc = Math.min((w - 2 * pad) / (maxX - minX || 1), (h - 2 * pad) / (maxY - minY || 1));
+      const ox = (w - (maxX - minX) * sc) / 2, oy = (h - (maxY - minY) * sc) / 2;
+      P = (px, py) => [ox + (px - minX) * sc, h - (oy + (py - minY) * sc)];
     }
-    const pad = 18, sc = Math.min((w - 2 * pad) / (maxX - minX || 1), (h - 2 * pad) / (maxY - minY || 1));
-    const ox = (w - (maxX - minX) * sc) / 2, oy = (h - (maxY - minY) * sc) / 2;
-    const P = (px, py) => [ox + (px - minX) * sc, h - (oy + (py - minY) * sc)];
+    const path = (xa, ya) => {
+      ctx.beginPath();
+      let pen = false;
+      for (let i = 0; i < xa.length; i++) {
+        if (isNaN(xa[i]) || isNaN(ya[i])) { pen = false; continue; }
+        const [a, b] = P(xa[i], ya[i]);
+        pen ? ctx.lineTo(a, b) : ctx.moveTo(a, b);
+        pen = true;
+      }
+      ctx.stroke();
+    };
 
     const zoomed = o.view[0] > o.full[0] + 1e-6 || o.view[1] < o.full[1] - 1e-6;
     ctx.lineCap = 'round'; ctx.lineJoin = 'round';
 
-    // base outline
-    ctx.strokeStyle = css('--line'); ctx.lineWidth = 9;
-    ctx.beginPath();
-    for (let i = 0; i < x.length; i++) { const [a, b] = P(x[i], y[i]); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b); }
-    ctx.stroke();
+    // base outline (on imagery, a dark casing so the colors read against any background)
+    ctx.strokeStyle = o.sat ? 'rgba(0,0,0,.55)' : css('--line'); ctx.lineWidth = o.sat ? 8 : 9;
+    path(x, y);
 
     for (const ot of o.others) {
       if (!ot.x) continue;
-      ctx.strokeStyle = ot.color; ctx.lineWidth = 1.2; ctx.globalAlpha = 0.8; ctx.beginPath();
-      for (let i = 0; i < ot.x.length; i++) { const [a, b] = P(ot.x[i], ot.y[i]); i ? ctx.lineTo(a, b) : ctx.moveTo(a, b); }
-      ctx.stroke(); ctx.globalAlpha = 1;
+      ctx.strokeStyle = ot.color; ctx.lineWidth = o.sat ? 2.5 : 1.2; ctx.globalAlpha = o.sat ? 0.95 : 0.8;
+      path(ot.x, ot.y);
+      ctx.globalAlpha = 1;
     }
 
     // reference lap colored by speed
@@ -205,8 +219,9 @@ const Charts = (() => {
     if (v) for (const s of v) { if (s < vmin) vmin = s; if (s > vmax) vmax = s; }
     ctx.lineWidth = 4;
     for (let i = 1; i < x.length; i++) {
+      if (isNaN(x[i - 1]) || isNaN(x[i]) || isNaN(y[i - 1]) || isNaN(y[i])) continue;
       const inView = xs[i] >= o.view[0] && xs[i - 1] <= o.view[1];
-      ctx.globalAlpha = zoomed && !inView ? 0.18 : 1;
+      ctx.globalAlpha = zoomed && !inView ? (o.sat ? 0.35 : 0.18) : 1;
       ctx.strokeStyle = v ? speedColor((v[i] - vmin) / (vmax - vmin || 1)) : css('--accent');
       const [a, b] = P(x[i - 1], y[i - 1]), [c, d] = P(x[i], y[i]);
       ctx.beginPath(); ctx.moveTo(a, b); ctx.lineTo(c, d); ctx.stroke();
@@ -214,12 +229,15 @@ const Charts = (() => {
     ctx.globalAlpha = 1;
 
     // start/finish
-    const [sx, sy] = P(x[0], y[0]);
-    ctx.fillStyle = css('--text'); ctx.strokeStyle = css('--panel'); ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.rect(sx - 4, sy - 4, 8, 8); ctx.fill(); ctx.stroke();
+    const s0 = x.findIndex((_, i) => !isNaN(x[i]) && !isNaN(y[i]));
+    if (s0 >= 0) {
+      const [sx, sy] = P(x[s0], y[s0]);
+      ctx.fillStyle = o.sat ? '#fff' : css('--text'); ctx.strokeStyle = o.sat ? '#000' : css('--panel'); ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.rect(sx - 4, sy - 4, 8, 8); ctx.fill(); ctx.stroke();
+    }
 
     for (const c of o.cursors) {
-      if (c.x == null || isNaN(c.x)) continue;
+      if (c.x == null || isNaN(c.x) || isNaN(c.y)) continue;
       const [a, b] = P(c.x, c.y);
       ctx.fillStyle = c.color; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(a, b, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
@@ -228,10 +246,14 @@ const Charts = (() => {
     // speed legend
     if (v && isFinite(vmin)) {
       const lw = 90, lx = w - lw - 12, ly = h - 16;
+      if (o.sat) {
+        ctx.fillStyle = 'rgba(0,0,0,.55)';
+        ctx.beginPath(); ctx.roundRect ? ctx.roundRect(lx - 7, ly - 17, lw + 14, 29, 6) : ctx.rect(lx - 7, ly - 17, lw + 14, 29); ctx.fill();
+      }
       const g = ctx.createLinearGradient(lx, 0, lx + lw, 0);
       for (let k = 0; k <= 4; k++) g.addColorStop(k / 4, speedColor(k / 4));
       ctx.fillStyle = g; ctx.fillRect(lx, ly, lw, 5);
-      ctx.fillStyle = css('--muted'); ctx.font = '10px system-ui'; ctx.textBaseline = 'bottom';
+      ctx.fillStyle = o.sat ? '#e5e7eb' : css('--muted'); ctx.font = '10px system-ui'; ctx.textBaseline = 'bottom';
       ctx.textAlign = 'left'; ctx.fillText(o.fmtV(vmin), lx, ly - 2);
       ctx.textAlign = 'right'; ctx.fillText(o.fmtV(vmax), lx + lw, ly - 2);
     }
@@ -240,6 +262,7 @@ const Charts = (() => {
       nearest(mx, my) {
         let best = -1, bd = Infinity;
         for (let i = 0; i < x.length; i++) {
+          if (isNaN(x[i]) || isNaN(y[i])) continue;
           const [a, b] = P(x[i], y[i]); const dd = (a - mx) ** 2 + (b - my) ** 2;
           if (dd < bd) { bd = dd; best = i; }
         }
@@ -267,6 +290,7 @@ const Charts = (() => {
     }
     m = Math.ceil(m * 2) / 2;
     const r = Math.min(w, h) / 2 - 22, cx = w / 2, cy = h / 2 + 4;
+    if (r < 10) return;   // not laid out yet (e.g. a hidden tab)
     ctx.strokeStyle = grid; ctx.fillStyle = muted; ctx.font = '10px system-ui'; ctx.lineWidth = 1;
     ctx.textAlign = 'left'; ctx.textBaseline = 'bottom';
     for (let g = 0.5; g <= m + 1e-9; g += 0.5) {

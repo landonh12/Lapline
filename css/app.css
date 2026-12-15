@@ -206,13 +206,14 @@ table.data tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 .stat .s { color: var(--muted); font-size: 12px; }
 .warn { color: #f59e0b; }
 
-.sat-card { position: relative; height: min(62vh, 640px); min-height: 320px; overflow: hidden; }
-#satMap { position: absolute; inset: 0; background: #1b1f24; }
-.sat-note {
-  position: absolute; left: 12px; right: 12px; bottom: 12px; z-index: 500; padding: 9px 12px; border-radius: 8px;
-  background: color-mix(in srgb, var(--panel) 92%, transparent); border: 1px solid var(--line); font-size: 12.5px;
-}
+/* Track card: satellite imagery under the track canvas, which then only draws (the map gets the mouse) */
+.map-tools { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.map-tools #mapHint { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#mapBox.sat { margin: 6px 8px 8px; border-radius: 8px; overflow: hidden; }
+#trackSat { position: absolute; inset: 0; z-index: 0; background: #1b1f24; }
+#mapBox.sat canvas { z-index: 1; pointer-events: none; }
 .leaflet-container { font: inherit; }
+.leaflet-control-attribution { font-size: 9px; }
 
 .modal { position: fixed; inset: 0; z-index: 70; display: grid; place-items: center; padding: 16px;
   background: color-mix(in srgb, var(--bg) 60%, transparent); }

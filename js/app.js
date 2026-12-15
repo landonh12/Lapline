@@ -19,6 +19,7 @@ const App = (() => {
     view: null,              // [x0, x1] visible range, null = full
     cursor: null,
     panes: store.get('panes', null),
+    trackSat: store.get('trackSat', true),   // satellite imagery under the Track card
     traces: [],
     full: [0, 1],
   };
@@ -276,21 +277,14 @@ const App = (() => {
     const has = S.files.length > 0;
     $('#dropzone').hidden = has;
     $('#sideEmpty').hidden = has;
-    for (const t of ['analysis', 'map', 'laps', 'channels']) $('#view-' + t).hidden = !has || S.tab !== t;
+    for (const t of ['analysis', 'laps', 'channels']) $('#view-' + t).hidden = !has || S.tab !== t;
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === S.tab));
     document.querySelectorAll('#xmode button').forEach(b => b.classList.toggle('active', b.dataset.v === S.xMode));
     document.querySelectorAll('#units button').forEach(b => b.classList.toggle('active', b.dataset.v === S.units));
     renderSidebar();
     if (!has) return;
     buildTraces();
-    if (S.tab === 'analysis') { renderLegend($('#lapLegend')); renderPanes($('#panes'), S.panes); buildReadout(); schedule(); }
-    if (S.tab === 'map') {
-      renderLegend($('#mapLegend'));
-      const spd = S.sel[0]?.file.speedCh;
-      renderPanes($('#mapPanes'), [...(spd ? [{ chs: [spd.name] }] : []), { chs: ['__delta'], short: true }], false);
-      renderSat();
-      schedule();
-    }
+    if (S.tab === 'analysis') { renderLegend($('#lapLegend')); renderPanes($('#panes'), S.panes); buildReadout(); renderTrackSat(); schedule(); }
     if (S.tab === 'laps') renderLaps();
     if (S.tab === 'channels') renderChannels();
   }
@@ -389,7 +383,7 @@ const App = (() => {
 
   /* ---------- chart panes ---------- */
   const paneEls = [];
-  function renderPanes(host, panes, editable = true) {
+  function renderPanes(host, panes) {
     host.innerHTML = '';
     paneEls.length = 0;
     const ref = S.sel[0]?.file;
@@ -403,12 +397,11 @@ const App = (() => {
         const chip = document.createElement('span');
         chip.className = 'chip';
         chip.innerHTML = `<span class="key" style="border-color:${S.sel.length > 1 ? 'var(--muted)' : CH_COLORS[ci % CH_COLORS.length]};border-top-style:${ci ? 'dashed' : 'solid'}"></span>
-          <span>${esc(m ? m.label : name)}</span><span class="vals"></span>${editable ? '<button title="Remove channel">×</button>' : ''}`;
-        if (editable) chip.querySelector('button').onclick = () => { p.chs.splice(ci, 1); if (!p.chs.length) S.panes.splice(pi, 1); savePanes(); renderAll(); };
+          <span>${esc(m ? m.label : name)}</span><span class="vals"></span><button title="Remove channel">×</button>`;
+        chip.querySelector('button').onclick = () => { p.chs.splice(ci, 1); if (!p.chs.length) S.panes.splice(pi, 1); savePanes(); renderAll(); };
         head.appendChild(chip);
         return chip.querySelector('.vals');
       });
-      if (editable) {
       const add = document.createElement('select');
       add.innerHTML = `<option value="">+ channel</option><option value="__delta">Time delta</option>` +
         (ref ? ref.channels.filter(c => c.valid).map(c => `<option value="${esc(c.name)}">${esc(c.label)} (${esc(unitOf(c))})</option>`).join('') : '');
@@ -418,7 +411,6 @@ const App = (() => {
       x.className = 'icon-btn pane-x'; x.title = 'Remove chart'; x.textContent = '×';
       x.onclick = () => { S.panes.splice(pi, 1); savePanes(); renderAll(); };
       head.appendChild(x);
-      }
       const cv = document.createElement('canvas');
       el.append(head, cv);
       host.appendChild(el);
@@ -534,20 +526,33 @@ const App = (() => {
 
   /* ---------- map / G-G / readout ---------- */
   let mapGeom = null;
-  function drawMapGG() {
+  // the Track card: on the satellite map (longitude/latitude) when it's showing, else the lap shape fitted to the card
+  function drawTrack() {
     const ref = S.traces[0];
-    if (!ref) return;
-    const view = viewRange();
-    const spd = ref.sel.file.speedCh;
+    if (!ref || S.tab !== 'analysis') return;
+    const onSat = satActive();
+    if (onSat) {
+      const vkey = (S.view ? S.view.join() : 'full') + '|' + S.xMode;
+      if (vkey !== sat.viewKey) { sat.viewKey = vkey; fitSat(S.view); }   // zooming a chart zooms the map to that section
+    }
+    const pos = t => onSat ? gpsOf(t) : t.d.x ? { x: t.d.x, y: t.d.y } : null;
+    const rp = pos(ref) || {}, spd = ref.sel.file.speedCh;
     mapGeom = Charts.drawMap($('#mapCanvas'), {
-      ref: { x: ref.d.x, y: ref.d.y, v: spd ? ref.d.series(spd) : null, xs: ref.xs },
-      others: S.traces.slice(1).filter(t => t.sel.lap.kind !== 'session').map(t => ({ x: t.d.x, y: t.d.y, color: t.sel.color })),
-      view, full: S.full, fmtV: speedFmt,
+      ref: { x: rp.x, y: rp.y, v: spd ? ref.d.series(spd) : null, xs: ref.xs },
+      others: S.traces.slice(1).filter(t => t.sel.lap.kind !== 'session').map(t => ({ ...pos(t), color: t.sel.color })),
+      view: viewRange(), full: S.full, fmtV: speedFmt, sat: onSat,
+      project: onSat ? (lon, lat) => { const p = sat.map.latLngToContainerPoint([lat, lon]); return [p.x, p.y]; } : null,
       cursors: S.cursor == null ? [] : S.traces.map(t => {
-        if (!t.d.x) return {};
-        return { x: Charts.valueAt(t.xs, t.d.x, S.cursor), y: Charts.valueAt(t.xs, t.d.y, S.cursor), color: t.sel.color };
+        const p = pos(t);
+        if (!p) return {};
+        return { x: Charts.valueAt(t.xs, p.x, S.cursor), y: Charts.valueAt(t.xs, p.y, S.cursor), color: t.sel.color };
       }),
     });
+  }
+
+  function drawMapGG() {
+    drawTrack();
+    const view = viewRange();
     Charts.drawGG($('#ggCanvas'), {
       view, cursor: S.cursor,
       sets: S.traces.map(t => {
@@ -597,96 +602,76 @@ const App = (() => {
   function drawAll() {
     if (!S.files.length) return;
     if (S.tab === 'analysis') { drawPanes(); drawMapGG(); updateReadout(); }
-    if (S.tab === 'map') { drawPanes(); updateSat(); }
   }
 
-  /* ---------- satellite map tab ---------- */
-  let sat = null;   // { map, layers, dots, selKey, viewKey }
+  /* ---------- track card: satellite imagery ---------- */
+  let sat = null;   // { map, selKey, viewKey }
   function ensureSat() {
-    if (sat || typeof L === 'undefined') return sat;
-    const map = L.map('satMap', { zoomSnap: 0.25, preferCanvas: true });
+    if (sat) return sat;
+    const map = L.map('trackSat', { zoomSnap: 0.25, zoomAnimation: false, scrollWheelZoom: false, doubleClickZoom: false });
     L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
       maxNativeZoom: 19, maxZoom: 21,
       attribution: 'Imagery &copy; Esri, Maxar, Earthstar Geographics, and the GIS User Community',
     }).addTo(map);
-    map.on('mousemove', e => {
-      // scrub: snap to the nearest point of the reference lap's line
-      const tr = S.traces[0];
-      if (!tr || !tr.lat) return;
-      let best = -1, bd = 900;
-      for (let i = 0; i < tr.lat.length; i++) {
-        if (isNaN(tr.lat[i])) continue;
-        const p = map.latLngToContainerPoint([tr.lat[i], tr.lon[i]]);
-        const dd = (p.x - e.containerPoint.x) ** 2 + (p.y - e.containerPoint.y) ** 2;
-        if (dd < bd) { bd = dd; best = i; }
-      }
-      if (best >= 0) { S.cursor = tr.xs[best]; schedule(); }
-    });
-    sat = { map, layers: L.layerGroup().addTo(map), dots: [], selKey: '', viewKey: '' };
-    new ResizeObserver(() => map.invalidateSize()).observe($('#satMap'));
+    // the track is drawn on the canvas above the map, so redraw it whenever the map moves
+    let raf2 = 0;
+    map.on('move zoom resize', () => { if (!raf2) raf2 = requestAnimationFrame(() => { raf2 = 0; drawTrack(); }); });
+    sat = { map, selKey: '', viewKey: '' };
+    // when the card changes size, fit the laps again
+    new ResizeObserver(() => { map.invalidateSize(); sat.viewKey = ''; schedule(); }).observe($('#trackSat'));
     return sat;
   }
+  function satActive() { return !!(sat && !$('#trackSat').hidden); }
 
-  function renderSat() {
-    const note = $('#satNote');
-    if (typeof L === 'undefined') {
-      note.hidden = false;
-      note.textContent = 'The satellite map needs an internet connection to load (the map library could not be fetched).';
-      return;
-    }
+  // a trace's GPS positions as { x: lon, y: lat }, NaN where the logger had no real fix, so dropouts show as gaps
+  // rather than chords across corners
+  function gpsOf(tr) {
+    const f = tr.sel.file;
+    if (!f.latCh) return null;
+    if (tr.d.gps) return tr.d.gps;
+    const x = Float32Array.from(tr.d.series(f.lonCh)), y = Float32Array.from(tr.d.series(f.latCh));
+    const raw = f.latCh.data, r = f.latCh.rate, lapStart = (tr.aligned || tr.sel.lap).startMs / 1000;
+    for (let i = 0; i < x.length; i++) if (isNaN(raw[Math.round((lapStart + tr.d.t[i]) * r)])) x[i] = y[i] = NaN;
+    return (tr.d.gps = { x, y });
+  }
+
+  // satellite under the Track card when the reference lap has positions, the map library loaded and the toggle is on
+  function renderTrackSat() {
+    const ref = S.traces[0];
+    if (!ref) return;
+    const f = ref.sel.file, hasGps = !!f.latCh, online = typeof L !== 'undefined', on = hasGps && online && S.trackSat;
+    $('#mapMode').hidden = !hasGps;
+    document.querySelectorAll('#mapMode button').forEach(b => b.classList.toggle('active', (b.dataset.v === 'sat') === S.trackSat));
+    $('#trackSat').hidden = !on;
+    $('#mapBox').classList.toggle('sat', on);
+    const noGps = S.traces.filter(t => !t.sel.file.latCh).length;
+    $('#mapHint').textContent =
+      !hasGps ? (f.format === 'drk' ? 'colored by speed · open the .gpk for satellite' : 'colored by speed')
+      : S.trackSat && !online ? 'satellite needs an internet connection'
+      : on && noGps ? `${noGps} lap${noGps > 1 ? 's' : ''} without GPS positions not shown`
+      : 'colored by speed';
+    $('#mapHint').title = $('#mapHint').textContent +
+      (on ? '\nDrag to pan · Ctrl+wheel or pinch to zoom · double-click to fit · zooming a chart zooms the map to that section' : '');
+    if (!on) return;
     const s = ensureSat();
     s.map.invalidateSize();
-    s.layers.clearLayers();
-    s.dots = [];
-    const missing = [];
-    for (const tr of S.traces) {
-      const f = tr.sel.file;
-      tr.lat = tr.lon = null;
-      if (!f.latCh) { if (!missing.includes(f)) missing.push(f); continue; }
-      tr.lat = tr.d.series(f.latCh); tr.lon = tr.d.series(f.lonCh);
-      // one segment per stretch of real fixes, so GPS dropouts show as gaps rather than chords across corners
-      const segs = [[]], gpsRaw = f.latCh.data, r = f.latCh.rate, lapStart = (tr.aligned || tr.sel.lap).startMs / 1000;
-      for (let i = 0; i < tr.lat.length; i++) {
-        const k = Math.round((lapStart + tr.d.t[i]) * r), real = !isNaN(gpsRaw[k]) && !isNaN(tr.lat[i]) && !isNaN(tr.lon[i]);
-        if (real) segs[segs.length - 1].push([tr.lat[i], tr.lon[i]]);
-        else if (segs[segs.length - 1].length) segs.push([]);
-      }
-      L.polyline(segs.filter(g => g.length > 1), { color: tr.sel.color, weight: 3, opacity: 0.95, interactive: false }).addTo(s.layers);
-      s.dots.push({ tr, m: L.circleMarker([0, 0], { radius: 6, color: '#fff', weight: 2, fillColor: tr.sel.color, fillOpacity: 1, interactive: false }) });
-    }
-    note.hidden = !missing.length;
-    if (missing.length) {
-      note.innerHTML = `No GPS positions for ${missing.map(f => `<b>${esc(f.fileName)}</b>`).join(', ')}. ` +
-        (missing.some(f => f.format === 'drk')
-          ? `Open the matching <code>.gpk</code> file too (same name, next to the .drk in RaceStudio2's DATA folder) to show ${missing.length > 1 ? 'them' : 'it'} here.`
-          : 'This log has no latitude/longitude columns.');
-    }
     const key = S.sel.map(x => x.file.fileName + '#' + x.lap.idx).join('|');
     if (key !== s.selKey) { s.selKey = key; s.viewKey = ''; }
   }
 
+  // fit the map to the visible range of every lap (all of it when not zoomed)
   function fitSat(view) {
     let b = null;
     for (const tr of S.traces) {
-      if (!tr.lat) continue;
-      for (let i = 0; i < tr.lat.length; i++) {
-        if (isNaN(tr.lat[i]) || (view && (tr.xs[i] < view[0] || tr.xs[i] > view[1]))) continue;
-        const ll = L.latLng(tr.lat[i], tr.lon[i]);
+      const g = gpsOf(tr);
+      if (!g) continue;
+      for (let i = 0; i < g.x.length; i++) {
+        if (isNaN(g.x[i]) || (view && (tr.xs[i] < view[0] || tr.xs[i] > view[1]))) continue;
+        const ll = L.latLng(g.y[i], g.x[i]);
         b ? b.extend(ll) : (b = L.latLngBounds(ll, ll));
       }
     }
-    if (b) sat.map.fitBounds(b, { padding: [30, 30], maxZoom: 20, animate: false });
-  }
-
-  function updateSat() {
-    if (!sat) return;
-    const vkey = S.view ? S.view.join() : 'full';
-    if (vkey !== sat.viewKey) { sat.viewKey = vkey; fitSat(S.view); }   // zooming a chart zooms the map to that section
-    for (const { tr, m } of sat.dots) {
-      const a = S.cursor == null ? NaN : Charts.valueAt(tr.xs, tr.lat, S.cursor);
-      const b = S.cursor == null ? NaN : Charts.valueAt(tr.xs, tr.lon, S.cursor);
-      if (isNaN(a) || isNaN(b)) m.remove(); else m.setLatLng([a, b]).addTo(sat.layers);
-    }
+    if (b) sat.map.fitBounds(b, { padding: [18, 18], maxZoom: 20, animate: false });
   }
 
   /* ---------- laps tab ---------- */
@@ -1030,7 +1015,7 @@ const App = (() => {
     document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => { S.tab = b.dataset.tab; renderAll(); });
     document.querySelectorAll('#xmode button').forEach(b => b.onclick = () => { S.xMode = b.dataset.v; store.set('xMode', S.xMode); S.view = null; S.cursor = null; renderAll(); });
     document.querySelectorAll('#units button').forEach(b => b.onclick = () => { S.units = b.dataset.v; store.set('units', S.units); renderAll(); });
-    $('#resetZoom').onclick = $('#resetZoom2').onclick = () => { S.view = null; schedule(); };
+    $('#resetZoom').onclick = () => { S.view = null; schedule(); };
     $('#addPane').onclick = () => { const f = S.sel[0]?.file; S.panes.push({ chs: [f?.speedCh?.name || f?.channels[0].name] }); savePanes(); renderAll(); };
 
     let depth = 0;
@@ -1039,18 +1024,38 @@ const App = (() => {
     window.addEventListener('dragover', e => e.preventDefault());
     window.addEventListener('drop', e => { e.preventDefault(); depth = 0; $('#dragOverlay').hidden = true; openFiles([...e.dataTransfer.files]); });
 
-    const map = $('#mapCanvas');
-    map.addEventListener('mousemove', e => {
+    // Track card. Listen on the box: with the satellite on, the canvas lets the mouse through to the map.
+    const box = $('#mapBox');
+    box.addEventListener('mousemove', e => {
       if (!mapGeom || !S.traces[0]) return;
-      const r = map.getBoundingClientRect(), i = mapGeom.nearest(e.clientX - r.left, e.clientY - r.top);
+      const r = box.getBoundingClientRect(), i = mapGeom.nearest(e.clientX - r.left, e.clientY - r.top);
       if (i >= 0) { S.cursor = S.traces[0].xs[i]; schedule(); }
+    });
+    // like the charts: plain wheel scrolls the page, Ctrl/⌘+wheel (or a pinch) zooms the map
+    box.addEventListener('wheel', e => {
+      if (!satActive() || !(e.ctrlKey || e.metaKey)) return;
+      e.preventDefault();
+      const m = sat.map, dz = -e.deltaY * (e.deltaMode ? 0.08 : 0.004);
+      m.setZoomAround(m.mouseEventToContainerPoint(e), Math.max(m.getMinZoom(), Math.min(m.getMaxZoom(), m.getZoom() + dz)), { animate: false });
+    }, { passive: false });
+    let pinch = null;   // Safari's trackpad pinch
+    box.addEventListener('gesturestart', e => { if (!satActive()) return; e.preventDefault(); pinch = { z: sat.map.getZoom(), at: sat.map.mouseEventToContainerPoint(e) }; });
+    box.addEventListener('gesturechange', e => {
+      if (!pinch || !satActive()) return;
+      e.preventDefault();
+      sat.map.setZoomAround(pinch.at, pinch.z + Math.log2(e.scale || 1), { animate: false });
+    });
+    box.addEventListener('gestureend', () => { pinch = null; });
+    box.addEventListener('dblclick', () => { if (satActive()) { sat.viewKey = ''; schedule(); } });   // fit again
+    document.querySelectorAll('#mapMode button').forEach(b => b.onclick = () => {
+      S.trackSat = b.dataset.v === 'sat'; store.set('trackSat', S.trackSat);
+      renderTrackSat(); schedule();
     });
     // redraw whenever any canvas container changes size, not just the main column
     const ro = new ResizeObserver(schedule);
     ro.observe($('.main'));
     document.querySelectorAll('.canvas-box').forEach(el => ro.observe(el));
     ro.observe($('#panes'));
-    ro.observe($('#mapPanes'));
     window.addEventListener('keydown', e => {
       if (e.target.tagName === 'SELECT' || S.cursor == null || !S.traces[0]) return;
       const step = (S.xMode === 'time' ? 0.1 : 5) * (e.shiftKey ? 10 : 1);

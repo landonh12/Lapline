@@ -18,13 +18,13 @@ Then drag in one or more `.drk`, `.dat`, `.xrk`, `.vbo` or `.rcz` files. A Solo 
 
 - **Download straight from an AiM Solo / Solo DL** with the **From logger** button (Chrome or Edge, via WebUSB): pick sessions from the logger's memory (each listed with the date, start time and track from its first GPS fix) and they open right away, with real GPS. It only reads; nothing on the logger is changed or erased. On Windows, AiM's USB driver owns the logger, so use RaceStudio2 there; on a Mac it works without any driver.
 
-- **Track map** built from GPS speed + heading, colored by speed, with live cursor dots for every compared lap.
-  Hover the map to scrub through the lap.
+- **Track map** colored by speed, with every compared lap's line and live cursor dots, drawn on **satellite imagery** when the
+  laps have GPS positions (a Satellite / Plain toggle switches back to the plain shape). Hover the map to scrub through the lap;
+  drag to pan, Ctrl+wheel or pinch to zoom, double-click to fit. Zooming a chart zooms the map to that section.
 - **Lap overlays** against distance or time, with any channels, any number of chart panes.
   Each channel gets its own y scale. Drag, Ctrl/⌘+wheel or pinch to zoom (the plain wheel scrolls the page), shift+wheel or a sideways swipe to pan, double-click to reset;
   arrow keys nudge the cursor.
 - **Time delta** vs a reference lap (first selected; right-click a compared lap to make it the reference).
-- **Map tab**: every compared lap's racing line on satellite imagery, with cursor dots synced to a speed and time-delta chart. Drag on the chart to zoom the map into a corner; hover the map to scrub.
 - **G-G diagram** for the visible range.
 - **Cursor readout** of every channel for every compared lap.
 - **Laps table** with lap and delta times, top speed, peak lateral and braking g, full-throttle %, max RPM, water and oil temps,
@@ -43,8 +43,8 @@ Then drag in one or more `.drk`, `.dat`, `.xrk`, `.vbo` or `.rcz` files. A Solo 
 ## Notes and limits
 
 - Lap times are the logger's precise line-crossing times (lap block offset +0x76), so they match RaceStudio2 to the millisecond.
-- A `.drk` doesn't store latitude/longitude; Lapline reads them from the matching `.gpk`. Without it, the Track card falls back to a shape dead-reckoned from GPS speed/heading and the Map tab can't place that lap.
-- The Map tab loads satellite tiles from Esri, so it needs an internet connection and Esri sees which area you're viewing. Your log data still stays in the browser.
+- A `.drk` doesn't store latitude/longitude; Lapline reads them from the matching `.gpk`. Without it, the Track card falls back to a shape dead-reckoned from GPS speed/heading and that lap can't be placed on the satellite imagery.
+- The Track card's satellite view loads tiles from Esri, so it needs an internet connection and Esri sees which area you're viewing (switch the card to Plain to avoid that). Your log data still stays in the browser.
 - Scaling for the BMW CAN channels, GPS channels, batteries and internal accelerometers was calibrated against RaceStudio2 CSV exports.
   Channels from other ECUs/sensors whose type id isn't known yet are shown raw. Add them to `converter()` in `js/drk.js`.
 - `.vbo` laps come from the start/finish line in the file's `[laptiming]` section (a `Finish` line too makes it a point-to-point run).

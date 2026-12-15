@@ -16,7 +16,6 @@
     </div>
     <nav class="tabs" id="tabs">
       <button data-tab="analysis" class="active">Analysis</button>
-      <button data-tab="map">Map</button>
       <button data-tab="laps">Laps</button>
       <button data-tab="channels">Channels</button>
     </nav>
@@ -53,8 +52,9 @@
       <section class="view" id="view-analysis" hidden>
         <div class="top-row">
           <div class="card map-card">
-            <div class="card-h"><span>Track</span><span class="muted small" id="mapHint">colored by speed</span></div>
-            <div class="canvas-box"><canvas id="mapCanvas"></canvas></div>
+            <div class="card-h"><span>Track</span><span class="map-tools"><span class="muted small" id="mapHint">colored by speed</span>
+              <span class="seg" id="mapMode" title="Track background"><button data-v="sat">Satellite</button><button data-v="plain">Plain</button></span></span></div>
+            <div class="canvas-box" id="mapBox"><div id="trackSat" hidden></div><canvas id="mapCanvas"></canvas></div>
           </div>
           <div class="card gg-card">
             <div class="card-h"><span>G-G</span><span class="muted small">visible range</span></div>
@@ -73,20 +73,6 @@
           <button class="btn" id="addPane">+ Chart</button>
         </div>
         <div class="panes" id="panes"></div>
-      </section>
-
-      <section class="view" id="view-map" hidden>
-        <div class="card sat-card">
-          <div id="satMap"></div>
-          <div class="sat-note" id="satNote" hidden></div>
-        </div>
-        <div class="chart-toolbar">
-          <div class="legend" id="mapLegend"></div>
-          <div class="spacer"></div>
-          <span class="muted small hint">Hover the map or a chart to scrub · drag on a chart to zoom the map to that section</span>
-          <button class="btn" id="resetZoom2">Reset zoom</button>
-        </div>
-        <div class="panes" id="mapPanes"></div>
       </section>
 
       <section class="view" id="view-laps" hidden>

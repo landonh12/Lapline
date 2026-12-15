@@ -129,9 +129,9 @@ code, .mono { font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospac
 
 /* main */
 .main { flex: 1; min-width: 0; overflow-y: auto; padding: 14px; }
-.dropzone { height: 100%; display: grid; place-items: center; }
+.dropzone { min-height: 100%; display: grid; place-items: center; }
 .dz-inner {
-  text-align: center; max-width: 520px; padding: 48px 40px; border: 2px dashed var(--line); border-radius: 18px;
+  text-align: center; max-width: 680px; padding: 40px 36px; border: 2px dashed var(--line); border-radius: 18px;
   background: var(--panel);
 }
 .dz-inner h1 { font-size: 22px; margin: 14px 0 8px; }
@@ -265,3 +265,18 @@ table.data tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
 }
 
 .toast.info { border-left-color: var(--accent); }
+
+/* sample logs */
+.samples { margin-top: 26px; padding-top: 18px; border-top: 1px solid var(--line); text-align: left; }
+.samples-h { font-weight: 600; margin-bottom: 10px; text-align: center; }
+.sample-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; overflow-y: auto; min-height: 0; }
+.sample-card { display: flex; flex-direction: column; gap: 4px; text-align: left; padding: 9px 11px; border-radius: 10px; cursor: pointer;
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--text); font: inherit; font-size: 12px; }
+.sample-card:hover { border-color: var(--accent); }
+.sample-card.busy { opacity: .6; cursor: progress; }
+.sc-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.sc-top b { font-size: 13.5px; }
+.sc-note { color: var(--muted); line-height: 1.35; flex: 1; }
+.sc-foot { font-size: 11px; }
+.side-sample { display: block; margin: 4px auto 8px; font-size: 12px; }
+@media (max-width: 760px) { .dz-inner { padding: 26px 16px; } }

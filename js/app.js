@@ -125,6 +125,57 @@ const App = (() => {
     renderAll();
   }
 
+  /* ---------- sample logs (samples/ folder; open one with the start screen, the sidebar or ?sample=<id>) ---------- */
+  const SAMPLES = [
+    { id: 'msr', track: 'MotorSport Ranch', vehicle: 'BMW', laps: 27, best: '1:25.8', fmt: '.dat',
+      note: 'Raw AiM Solo DL download with CAN data: pedal, brake switch, steering, wheel speeds', files: ['Solo 2026-12-12 S24-31.dat'] },
+    { id: 'imola', track: 'Imola', vehicle: 'Yamaha R6', laps: 2, best: '1:58.2', fmt: '.drk + .gpk',
+      note: 'Brake pressure, fork and shock travel, steering, throttle', files: ['YamahaR6.drk', 'YamahaR6.gpk'] },
+    { id: 'misano', track: 'Misano', vehicle: 'Jaguar', laps: 6, best: '1:42.3', fmt: '.drk + .gpk',
+      note: 'Brake pressures, throttle, wheel slip, oil and fuel', files: ['Jaguar.drk', 'Jaguar.gpk'] },
+    { id: 'daytona', track: 'Daytona', vehicle: 'Porsche 997', laps: 3, best: '2:05.7', fmt: '.drk + .gpk',
+      note: 'Four dampers, four wheel speeds, pedal, lambda', files: ['2612007_009.drk', '2612007_009.gpk'] },
+    { id: 'nurburgring', track: 'Nürburgring', vehicle: 'SuperKart', laps: 7, best: '2:05.4', fmt: '.drk + .gpk',
+      note: 'Gear, exhaust temperatures, detonation', files: ['SuperKart.drk', 'SuperKart.gpk'] },
+    { id: 'ottobiano', track: 'Ottobiano', vehicle: '60cc kart', laps: 10, best: '58.6', fmt: '.drk + .gpk',
+      note: 'Engine RPM and temperature; everything else from GPS', files: ['0702176.drk', '0702176.gpk'] },
+  ];
+  function renderSamples(el) {
+    el.innerHTML = SAMPLES.map(s => `<button class="sample-card" data-id="${s.id}">
+      <span class="sc-top"><b>${esc(s.track)}</b><span class="muted">${esc(s.vehicle)}</span></span>
+      <span class="sc-note">${esc(s.note)}</span>
+      <span class="sc-foot muted">${s.laps} laps · best <span class="mono">${s.best}</span> · ${esc(s.fmt)}</span></button>`).join('');
+    el.querySelectorAll('.sample-card').forEach(b => b.onclick = () => openSample(b.dataset.id));
+  }
+  let sampleBusy = false;
+  async function openSample(id) {
+    const s = SAMPLES.find(x => x.id === id);
+    if (!s || sampleBusy) return;
+    if (S.files.some(f => f.fileName === s.files[0])) { $('#sampleModal').hidden = true; toast(`The ${s.track} sample is already open`, 'info'); return; }
+    sampleBusy = true;
+    const cards = document.querySelectorAll(`.sample-card[data-id="${id}"]`);
+    cards.forEach(c => c.classList.add('busy'));
+    try {
+      const bufs = await Promise.all(s.files.map(async n => {
+        const r = await fetch('samples/' + encodeURIComponent(n));
+        if (!r.ok) throw new Error(`couldn't fetch ${n} (${r.status})`);
+        return r.arrayBuffer();
+      }));
+      for (let k = 0; k < s.files.length; k++) await loadBuffer(bufs[k], s.files[k]);   // log first, then its .gpk
+      $('#sampleModal').hidden = true;
+      S.tab = 'analysis';
+      renderAll();
+    } catch (e) {
+      console.error(e);
+      toast(location.protocol === 'file:'
+        ? 'Samples can\'t be read from a page opened as a file; use https://landonh12.github.io/Lapline/ or serve this folder over http'
+        : `Sample ${s.track}: ${e.message}`);
+    } finally {
+      sampleBusy = false;
+      cards.forEach(c => c.classList.remove('busy'));
+    }
+  }
+
   function defaultPanes(f) {
     const find = pred => f.channels.find(c => c.valid && pred(c));
     const panes = [];
@@ -278,6 +329,7 @@ const App = (() => {
     const has = S.files.length > 0;
     $('#dropzone').hidden = has;
     $('#sideEmpty').hidden = has;
+    $('#sampleBtn').hidden = !has;
     for (const t of ['analysis', 'laps', 'channels']) $('#view-' + t).hidden = !has || S.tab !== t;
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === S.tab));
     document.querySelectorAll('#xmode button').forEach(b => b.classList.toggle('active', b.dataset.v === S.xMode));
@@ -1257,6 +1309,13 @@ const App = (() => {
       if (e.key === 'ArrowLeft') { S.cursor -= step; schedule(); }
     });
     renderAll();
+    renderSamples($('#sampleGrid')); renderSamples($('#sampleGrid2'));
+    $('#sampleBtn').onclick = () => { $('#sampleModal').hidden = false; };
+    $('#sampleClose').onclick = () => { $('#sampleModal').hidden = true; };
+    $('#sampleModal').onclick = e => { if (e.target.id === 'sampleModal') e.target.hidden = true; };
+    window.addEventListener('keydown', e => { if (e.key === 'Escape') $('#sampleModal').hidden = true; });
+    const want = new URLSearchParams(location.search).get('sample');
+    if (want) openSample(want.toLowerCase());
   }
 
   init();

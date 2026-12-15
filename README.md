@@ -14,6 +14,13 @@ Files are still read locally in the browser and never uploaded.
 
 Then drag in one or more `.drk`, `.dat`, `.xrk`, `.vbo` or `.rcz` files. A Solo `.dat` (saved by RaceStudio2 next to the `.drk`) carries real GPS positions by itself. For `.drk` logs, also drop in the `.gpk` file with the same name (RaceStudio2 saves it next to the `.drk`) to get real GPS positions. On Windows, RaceStudio2 stores downloads in `C:\AIM_SPORT\RaceStudio2\DATA`.
 
+**No logs handy?** Pick one of the sample sessions on the start screen (or **+ Open a sample log** in the sidebar later):
+a BMW at MotorSport Ranch from a raw Solo DL `.dat` download, plus AiM's RaceStudio2 GPS samples (Yamaha R6 at Imola,
+Jaguar at Misano, Porsche 997 at Daytona, SuperKart at the Nürburgring, a 60cc kart at Ottobiano). They live in `samples/`,
+and a link like https://landonh12.github.io/Lapline/?sample=imola opens one directly
+(ids: `msr`, `imola`, `misano`, `daytona`, `nurburgring`, `ottobiano`). Samples need the page served over http(s),
+so they don't load from a double-clicked `index.html`.
+
 ## Features
 
 - **Download straight from an AiM Solo / Solo DL** with the **From logger** button (Chrome or Edge, via WebUSB): pick sessions from the logger's memory (each listed with the date, start time and track from its first GPS fix) and they open right away, with real GPS. It only reads; nothing on the logger is changed or erased. On Windows, AiM's USB driver owns the logger, so use RaceStudio2 there; on a Mac it works without any driver.

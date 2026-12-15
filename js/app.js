@@ -748,7 +748,24 @@ const App = (() => {
     const spd = ref.sel.file.speedCh;
     return findTurns(ref.d, spd ? ref.d.series(spd) : null);
   }
-  const turnRange = (ref, t) => [Charts.valueAt(ref.d.dist, ref.xs, t.from), Charts.valueAt(ref.d.dist, ref.xs, t.to)];
+  // The view for turn k: from TURN_LEAD metres before whichever compared lap brakes first (its braking point, or the
+  // reference lap's speed peak) to the exit, but never back past the previous apex.
+  const TURN_LEAD = 40;
+  function turnRange(turns, k) {
+    const ref = S.traces[0], t = turns[k];
+    const prev = k ? ref.d.dist[turns[k - 1].apex] : 0, apex = ref.d.dist[t.apex];
+    let a = Charts.valueAt(ref.d.dist, ref.xs, Math.max(prev, t.from - TURN_LEAD));
+    for (const tr of S.traces) {
+      if (tr.sel.lap.kind !== 'lap') continue;   // out/in laps aren't aligned to the lap's distance
+      for (const i of pedalPoints(tr).brake) {
+        const p = tr.ndist[i];
+        if (!(p > prev && p < apex)) continue;
+        const x = Charts.valueAt(tr.ndist, tr.xs, Math.max(prev, p - TURN_LEAD));
+        if (x < a) a = x;
+      }
+    }
+    return [Math.max(S.full[0], a), Charts.valueAt(ref.d.dist, ref.xs, t.to)];
+  }
   function renderTurns() {
     const bar = $('#turnBar'), turns = refTurns();
     bar.hidden = !turns.length;
@@ -759,7 +776,7 @@ const App = (() => {
     bar.querySelectorAll('button').forEach(b => b.onclick = () => {
       const k = +b.dataset.k;
       if (k < 0 || b.classList.contains('active')) { S.view = null; schedule(); return; }   // clicking the active turn zooms out
-      const [a, c] = turnRange(S.traces[0], turns[k]);
+      const [a, c] = turnRange(turns, k);
       setView(a, c);
     });
   }
@@ -769,7 +786,7 @@ const App = (() => {
     const turns = refTurns(), [v0, v1] = viewRange(), tol = (S.full[1] - S.full[0]) * 1e-4;
     bar.querySelectorAll('button').forEach(b => {
       const k = +b.dataset.k;
-      const on = k < 0 ? !S.view : !!S.view && turns[k] && (([a, c]) => Math.abs(a - v0) < tol + 1e-6 && Math.abs(c - v1) < tol + 1e-6)(turnRange(S.traces[0], turns[k]));
+      const on = k < 0 ? !S.view : !!S.view && turns[k] && (([a, c]) => Math.abs(a - v0) < tol + 1e-6 && Math.abs(c - v1) < tol + 1e-6)(turnRange(turns, k));
       b.classList.toggle('active', on);
     });
   }

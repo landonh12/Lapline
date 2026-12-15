@@ -491,17 +491,30 @@ const App = (() => {
     });
     cv.addEventListener('mousedown', e => { if (e.button !== 0) return; const x = pxToX(cv, e.clientX); drag = { cv, x0: x, x1: x }; });
     cv.addEventListener('dblclick', () => { S.view = null; schedule(); });
+    // Plain wheel scrolls the page. Ctrl/⌘+wheel zooms (a trackpad pinch arrives as ctrl+wheel); shift+wheel or a
+    // sideways swipe pans.
+    const zoomAt = (x, k) => { const [a, b] = viewRange(); setView(x - (x - a) * k, x + (b - x) * k); };
     cv.addEventListener('wheel', e => {
-      e.preventDefault();
       const [a, b] = viewRange(), span = b - a;
-      if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
-        const d = (e.shiftKey ? e.deltaY : e.deltaX) / 600 * span;
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        zoomAt(pxToX(cv, e.clientX), Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.0015)));
+      } else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) {
+        e.preventDefault();
+        const d = (e.shiftKey ? e.deltaY || e.deltaX : e.deltaX) / 600 * span;
         setView(a + d, b + d);
-      } else {
-        const x = pxToX(cv, e.clientX), k = Math.exp(e.deltaY * 0.0015);
-        setView(x - (x - a) * k, x + (b - x) * k);
       }
     }, { passive: false });
+    // Safari reports a trackpad pinch as gesture events rather than ctrl+wheel
+    let pinch = null;
+    cv.addEventListener('gesturestart', e => { e.preventDefault(); pinch = { x: pxToX(cv, e.clientX) ?? S.cursor, scale: 1 }; });
+    cv.addEventListener('gesturechange', e => {
+      e.preventDefault();
+      if (!pinch || pinch.x == null || !e.scale) return;
+      zoomAt(pinch.x, pinch.scale / e.scale);
+      pinch.scale = e.scale;
+    });
+    cv.addEventListener('gestureend', e => { e.preventDefault(); pinch = null; });
   }
   window.addEventListener('mouseup', () => {
     if (!drag) return;

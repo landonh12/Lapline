@@ -21,7 +21,7 @@ Then drag in one or more `.drk`, `.dat`, `.xrk`, `.vbo` or `.rcz` files. A Solo 
 - **Track map** built from GPS speed + heading, colored by speed, with live cursor dots for every compared lap.
   Hover the map to scrub through the lap.
 - **Lap overlays** against distance or time, with any channels, any number of chart panes.
-  Each channel gets its own y scale. Drag to zoom, wheel to zoom, shift+wheel to pan, double-click to reset;
+  Each channel gets its own y scale. Drag, Ctrl/⌘+wheel or pinch to zoom (the plain wheel scrolls the page), shift+wheel or a sideways swipe to pan, double-click to reset;
   arrow keys nudge the cursor.
 - **Time delta** vs a reference lap (first selected; right-click a compared lap to make it the reference).
 - **Map tab**: every compared lap's racing line on satellite imagery, with cursor dots synced to a speed and time-delta chart. Drag on the chart to zoom the map into a corner; hover the map to scrub.

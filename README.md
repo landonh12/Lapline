@@ -14,11 +14,9 @@ Files are still read locally in the browser and never uploaded.
 
 Then drag in one or more `.drk`, `.dat`, `.xrk`, `.vbo` or `.rcz` files. A Solo `.dat` (saved by RaceStudio2 next to the `.drk`) carries real GPS positions by itself. For `.drk` logs, also drop in the `.gpk` file with the same name (RaceStudio2 saves it next to the `.drk`) to get real GPS positions. On Windows, RaceStudio2 stores downloads in `C:\AIM_SPORT\RaceStudio2\DATA`.
 
-**No logs handy?** Pick one of the sample sessions on the start screen (or **+ Open a sample log** in the sidebar later):
-a BMW at MotorSport Ranch from a raw Solo DL `.dat` download, plus AiM's RaceStudio2 GPS samples (Yamaha R6 at Imola,
-Jaguar at Misano, Porsche 997 at Daytona, SuperKart at the Nürburgring, a 60cc kart at Ottobiano). They live in `samples/`,
-and a link like https://landonh12.github.io/Lapline/?sample=imola opens one directly
-(ids: `msr`, `imola`, `misano`, `daytona`, `nurburgring`, `ottobiano`). Samples need the page served over http(s),
+**No logs handy?** Open the sample session on the start screen (or **+ Open a sample log** in the sidebar later):
+a BMW at MotorSport Ranch, from a raw Solo DL `.dat` download in `samples/`. The link
+https://landonh12.github.io/Lapline/?sample=msr opens it directly. Samples need the page served over http(s),
 so they don't load from a double-clicked `index.html`.
 
 ## Features
@@ -42,6 +40,8 @@ so they don't load from a double-clicked `index.html`.
 - **Time delta** vs a reference lap (first selected; right-click a compared lap to make it the reference).
 - **G-G diagram** for the visible range.
 - **Cursor readout** of every channel for every compared lap.
+- **Resizable top row**: drag the handle under the Track, G-G and At cursor cards (or focus it and use the arrow keys) to
+  make them taller or shorter; double-click it to reset. The size is remembered.
 - **Laps table** with lap and delta times, top speed, peak lateral and braking g, full-throttle %, max RPM, water and oil temps,
   plus a **theoretical best** built from the best of 12 equal-distance segments.
 - **Channels table** with rate, sample count, % valid, and min/mean/max, so a dead sensor is obvious at a glance.
@@ -71,3 +71,12 @@ so they don't load from a double-clicked `index.html`.
 - The pre-2006 `.drk` format (non-GPS loggers) isn't supported.
 
 See `FORMAT.md` for the file layout.
+
+## Legal
+
+Lapline is an independent project. It is not affiliated with, endorsed by or supported by AiM Sports, Racelogic,
+RaceChrono or any other logger or app maker. AiM, RaceStudio, Solo, VBOX, RaceChrono and other product names are
+trademarks of their owners and are used here only to say which files and devices Lapline works with.
+The file formats were worked out from log files and logger USB traffic for interoperability; no vendor code is included.
+
+Released under the [MIT License](LICENSE), provided as-is with no warranty. Use the **From logger** download at your own risk.

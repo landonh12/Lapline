@@ -129,16 +129,6 @@ const App = (() => {
   const SAMPLES = [
     { id: 'msr', track: 'MotorSport Ranch', vehicle: 'BMW', laps: 27, best: '1:25.8', fmt: '.dat',
       note: 'Raw AiM Solo DL download with CAN data: pedal, brake switch, steering, wheel speeds', files: ['Solo 2026-12-12 S24-31.dat'] },
-    { id: 'imola', track: 'Imola', vehicle: 'Yamaha R6', laps: 2, best: '1:58.2', fmt: '.drk + .gpk',
-      note: 'Brake pressure, fork and shock travel, steering, throttle', files: ['YamahaR6.drk', 'YamahaR6.gpk'] },
-    { id: 'misano', track: 'Misano', vehicle: 'Jaguar', laps: 6, best: '1:42.3', fmt: '.drk + .gpk',
-      note: 'Brake pressures, throttle, wheel slip, oil and fuel', files: ['Jaguar.drk', 'Jaguar.gpk'] },
-    { id: 'daytona', track: 'Daytona', vehicle: 'Porsche 997', laps: 3, best: '2:05.7', fmt: '.drk + .gpk',
-      note: 'Four dampers, four wheel speeds, pedal, lambda', files: ['2612007_009.drk', '2612007_009.gpk'] },
-    { id: 'nurburgring', track: 'Nürburgring', vehicle: 'SuperKart', laps: 7, best: '2:05.4', fmt: '.drk + .gpk',
-      note: 'Gear, exhaust temperatures, detonation', files: ['SuperKart.drk', 'SuperKart.gpk'] },
-    { id: 'ottobiano', track: 'Ottobiano', vehicle: '60cc kart', laps: 10, best: '58.6', fmt: '.drk + .gpk',
-      note: 'Engine RPM and temperature; everything else from GPS', files: ['0702176.drk', '0702176.gpk'] },
   ];
   function renderSamples(el) {
     el.innerHTML = SAMPLES.map(s => `<button class="sample-card" data-id="${s.id}">
@@ -1233,6 +1223,45 @@ const App = (() => {
     clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 6000);
   }
 
+  // Drag handle under the Track / G-G / At cursor row: sets the height of that row (of each row, when the cards wrap).
+  function initTopSplit() {
+    const row = $('.top-row'), bar = $('#topSplit');
+    const MIN = 160, max = () => Math.max(MIN, Math.round(innerHeight * 0.85));
+    const setH = h => {
+      if (h == null) row.style.removeProperty('--top-h');
+      else row.style.setProperty('--top-h', Math.round(Math.min(max(), Math.max(MIN, h))) + 'px');
+    };
+    const cardH = () => $('.map-card').getBoundingClientRect().height;
+    // the cards wrap onto 2–3 rows on narrow screens, and each row grows with the drag
+    const rows = () => new Set([...row.children].map(c => c.offsetTop)).size || 1;
+    setH(store.get('topH', null));
+    let drag = null;
+    bar.addEventListener('pointerdown', e => {
+      if (e.button) return;
+      e.preventDefault();
+      bar.setPointerCapture(e.pointerId);
+      drag = { y: e.clientY, h: cardH(), rows: rows() };
+      bar.classList.add('dragging'); document.body.classList.add('row-resizing');
+    });
+    bar.addEventListener('pointermove', e => { if (drag) setH(drag.h + (e.clientY - drag.y) / drag.rows); });
+    const end = () => {
+      if (!drag) return;
+      drag = null;
+      bar.classList.remove('dragging'); document.body.classList.remove('row-resizing');
+      store.set('topH', Math.round(cardH()));
+    };
+    bar.addEventListener('pointerup', end);
+    bar.addEventListener('pointercancel', end);
+    bar.addEventListener('dblclick', () => { setH(null); store.set('topH', null); });
+    bar.addEventListener('keydown', e => {
+      const d = { ArrowUp: -20, ArrowDown: 20 }[e.key];
+      if (!d) return;
+      e.preventDefault();
+      setH(cardH() + d * (e.shiftKey ? 3 : 1));
+      store.set('topH', Math.round(cardH()));
+    });
+  }
+
   function applyTheme(t) {
     if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
   }
@@ -1297,6 +1326,7 @@ const App = (() => {
       S.trackSat = b.dataset.v === 'sat'; store.set('trackSat', S.trackSat);
       renderTrackSat(); schedule();
     });
+    initTopSplit();
     // redraw whenever any canvas container changes size, not just the main column
     const ro = new ResizeObserver(schedule);
     ro.observe($('.main'));

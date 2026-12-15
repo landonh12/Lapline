@@ -22,7 +22,7 @@ const SoloUSB = (() => {
   const supported = () => !!(navigator.usb && navigator.usb.requestDevice);
 
   class Solo {
-    constructor(device) { this.dev = device; this.form = null; this.diag = []; }
+    constructor(device) { this.dev = device; this.form = null; this.diag = []; this.sectors = new Map(); }
 
     async open() {
       await this.dev.open();
@@ -117,6 +117,22 @@ const SoloUSB = (() => {
     }
 
     async sector(s) { await this.cmd(0x0d, [0x1d, 0x14, 0, 0, 0, s, 0, 0, 0]); return this.read(0x10000); }
+    // sectors are kept, so the ones read to preview the session list aren't read again by the download
+    async cachedSector(s) {
+      if (!this.sectors.has(s)) this.sectors.set(s, await this.sector(s));
+      return this.sectors.get(s);
+    }
+
+    // the first `len` bytes of a session (at most its size); `len` up to one sector
+    async head(s, len = 0x10000) {
+      const n = Math.min(len, s.bytes), sec = s.start >> 16, o = s.start & 0xffff;
+      const a = await this.cachedSector(sec);
+      if (o + n <= 0x10000) return a.subarray(o, o + n);
+      const b = await this.cachedSector((sec + 1) % (FLASH >> 16)), out = new Uint8Array(n);
+      out.set(a.subarray(o), 0);
+      out.set(b.subarray(0, n - (0x10000 - o)), 0x10000 - o);
+      return out;
+    }
 
     async finish() {
       if (this.form) { try { await this.info(); await this.out(0x0f, this.form.expect, [0x0f, 0, 0, 0, 0, 0]); } catch { /* best effort */ } }
@@ -150,16 +166,22 @@ const SoloUSB = (() => {
 
   // Read the chosen sessions and assemble a RaceStudio2-style .dat: config, info block, session data.
   async function download(solo, cfg, info, chosen, progress) {
-    const sectors = new Map();
-    let total = 0, done = 0;
-    for (const s of chosen) total += Math.ceil((s.bytes + (s.start & 0xffff)) / 0x10000);
+    const need = new Set();
+    for (const s of chosen) {
+      for (let off = 0; off < s.bytes; off += 0x10000 - ((s.start + off) & 0xffff)) {
+        const sec = ((s.start + off) % FLASH) >> 16;
+        if (!solo.sectors.has(sec)) need.add(sec);
+      }
+    }
+    const total = need.size;
+    let done = 0;
     const parts = [];
     for (const s of chosen) {
       const buf = new Uint8Array(s.bytes);
       for (let off = 0; off < s.bytes;) {
         const a = (s.start + off) % FLASH, sec = a >> 16, o = a & 0xffff;
-        if (!sectors.has(sec)) { sectors.set(sec, await solo.sector(sec)); progress && progress(++done / total); }
-        const data = sectors.get(sec), n = Math.min(0x10000 - o, s.bytes - off);
+        if (!solo.sectors.has(sec)) { await solo.cachedSector(sec); progress && progress(++done / total); }
+        const data = solo.sectors.get(sec), n = Math.min(0x10000 - o, s.bytes - off);
         buf.set(data.subarray(o, o + n), off);
         off += n;
       }

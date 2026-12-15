@@ -229,6 +229,8 @@ table.data tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
   border-bottom: 1px solid var(--line); cursor: pointer; }
 .usb-row:hover { background: var(--panel-2); }
 .usb-row.dim { color: var(--muted); }
+.usb-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.usb-meta:empty { display: none; }
 
 .toast {
   position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--panel); border: 1px solid var(--line);

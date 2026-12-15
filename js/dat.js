@@ -15,6 +15,43 @@ const DAT = (() => {
     return s.trim();
   }
 
+  // a fix's four 11-byte bodies concatenated: u-blox NAV-SOL from `week` on
+  function navSol(tick, iTOW, parts) {
+    const p = new Uint8Array(44);
+    parts.forEach((b, k) => p.set(b, k * 11));
+    const pv = new DataView(p.buffer);
+    return {
+      tick, iTOW, week: pv.getUint16(0, true), fix: p[2],
+      X: pv.getInt32(4, true) / 100, Y: pv.getInt32(8, true) / 100, Z: pv.getInt32(12, true) / 100,
+      pAcc: pv.getUint32(16, true) / 100,
+      vx: pv.getInt32(20, true) / 100, vy: pv.getInt32(24, true) / 100, vz: pv.getInt32(28, true) / 100,
+      nsv: p[39],
+    };
+  }
+  // GPS time is 18 leap seconds behind UTC
+  const fixDate = f => f && f.week ? new Date(Date.UTC(1980, 0, 6) + f.week * 604800000 + f.iTOW - 18000) : null;
+
+  // First good GPS fix in the leading bytes of a session, without decoding samples: { date, lat, lon } or null.
+  // Scans every byte offset for the fix records, so a fix's position is checked to be on the Earth's surface.
+  function peek(u8) {
+    const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+    let hdr = null;
+    for (let i = 0; i + 16 <= u8.length; i++) {
+      if (u8[i + 1] !== 0xd3 || u8[i + 15] !== 0xd3) continue;
+      if (u8[i] === 0x1e) { hdr = { iTOW: dv.getUint32(i + 6, true), parts: [] }; i += 15; continue; }
+      if (u8[i] !== 0x1f || !hdr || u8[i + 2] > 3) continue;
+      hdr.parts[u8[i + 2]] = u8.subarray(i + 3, i + 14);
+      i += 15;
+      if (![0, 1, 2, 3].every(k => hdr.parts[k])) continue;
+      const f = navSol(0, hdr.iTOW, hdr.parts), r = Math.hypot(f.X, f.Y, f.Z);
+      hdr = null;
+      if (f.fix < 2 || r < 6.3e6 || r > 6.4e6 || f.iTOW >= 604800000) continue;
+      const [la, lo] = XRK.ecefToLla(f.X, f.Y, f.Z);
+      return { date: fixDate(f), lat: la * 180 / Math.PI, lon: lo * 180 / Math.PI };
+    }
+    return null;
+  }
+
   function parse(buffer, fileName = '') {
     const u8 = new Uint8Array(buffer), dv = new DataView(buffer), n = u8.length;
     if (n < DATA_START + 64) throw new Error('This .dat file is too short to be an AiM logger download.');
@@ -74,16 +111,7 @@ const DAT = (() => {
           else if (gps) {
             gps.parts[u8[i + 2]] = u8.subarray(i + 3, i + 14);
             if ([0, 1, 2, 3].every(k => gps.parts[k])) {
-              const p = new Uint8Array(44);
-              gps.parts.forEach((b, k) => p.set(b, k * 11));
-              const pv = new DataView(p.buffer);
-              sess.fixes.push({
-                tick: gps.tick, iTOW: gps.iTOW, week: pv.getUint16(0, true), fix: p[2],
-                X: pv.getInt32(4, true) / 100, Y: pv.getInt32(8, true) / 100, Z: pv.getInt32(12, true) / 100,
-                pAcc: pv.getUint32(16, true) / 100,
-                vx: pv.getInt32(20, true) / 100, vy: pv.getInt32(24, true) / 100, vz: pv.getInt32(28, true) / 100,
-                nsv: p[39],
-              });
+              sess.fixes.push(navSol(gps.tick, gps.iTOW, gps.parts));
               gps = null;
             }
           }
@@ -234,8 +262,7 @@ const DAT = (() => {
     const timed = allLaps.filter(l => l.kind === 'lap');
     const best = timed.length ? timed.reduce((a, b) => (b.timeMs < a.timeMs ? b : a)) : null;
 
-    // dates from GPS fixes (GPS time; 18 leap seconds behind UTC)
-    const fixDate = f => f && f.week ? new Date(Date.UTC(1980, 0, 6) + f.week * 604800000 + f.iTOW - 18000) : null;
+    // dates from GPS fixes
     const date = fixDate(firstFix);
     sessions.forEach((s, si) => (outSessions[si].date = fixDate(s.firstFix)));
 
@@ -254,5 +281,5 @@ const DAT = (() => {
     return file;
   }
 
-  return { parse };
+  return { parse, peek };
 })();

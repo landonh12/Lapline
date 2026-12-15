@@ -16,7 +16,7 @@ Then drag in one or more `.drk`, `.dat`, `.xrk`, `.vbo` or `.rcz` files. A Solo 
 
 ## Features
 
-- **Download straight from an AiM Solo / Solo DL** with the **From logger** button (Chrome or Edge, via WebUSB): pick sessions from the logger's memory and they open right away, with real GPS. It only reads; nothing on the logger is changed or erased. On Windows, AiM's USB driver owns the logger, so use RaceStudio2 there; on a Mac it works without any driver.
+- **Download straight from an AiM Solo / Solo DL** with the **From logger** button (Chrome or Edge, via WebUSB): pick sessions from the logger's memory (each listed with the date, start time and track from its first GPS fix) and they open right away, with real GPS. It only reads; nothing on the logger is changed or erased. On Windows, AiM's USB driver owns the logger, so use RaceStudio2 there; on a Mac it works without any driver.
 
 - **Track map** built from GPS speed + heading, colored by speed, with live cursor dots for every compared lap.
   Hover the map to scrub through the lap.
@@ -49,6 +49,7 @@ Then drag in one or more `.drk`, `.dat`, `.xrk`, `.vbo` or `.rcz` files. A Solo 
   Channels from other ECUs/sensors whose type id isn't known yet are shown raw. Add them to `converter()` in `js/drk.js`.
 - `.vbo` laps come from the start/finish line in the file's `[laptiming]` section (a `Finish` line too makes it a point-to-point run).
   Without one, the whole log is shown as a single lap. `.vbo` has no standard track or vehicle field; Lapline reads `Track:`, `Vehicle:` and `Driver:` lines from `[comments]` if present.
+- Logger downloads have no track name. Lapline names them from an open file recorded at the same place, or from any named `.drk`, `.xrk`, `.vbo` or `.rcz` opened there before (remembered in this browser); otherwise the logger's session list shows the coordinates.
 - RaceChrono `.rcz` CAN/OBD channel names were identified from a BMW E46 session; unknown channel types show as "Channel <id>". When CAN data arrives late (Bluetooth readers can lag seconds), Lapline estimates the delay from CAN vs GPS speed and shifts it, and says so.
 - `.gpk` fixes are placed by their GPS time rather than the time the logger stored them (fixes often arrive late in bursts),
   so positions move smoothly. RaceStudio2's own CSV export uses the stored times, so its positions jump around a little.

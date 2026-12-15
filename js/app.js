@@ -63,24 +63,29 @@ const App = (() => {
     }
   }
 
-  // Raw logger downloads carry no track name: borrow it from an open file recorded at the same place.
-  function guessTrack(file) {
-    const at = f => {
-      if (!f.latCh) return null;
-      const la = f.latCh.data, lo = f.lonCh.data;
-      for (let k = 0; k < la.length; k++) if (!isNaN(la[k]) && !isNaN(lo[k])) return [la[k], lo[k]];
-      return null;
-    };
-    const p = at(file);
-    if (!p) return '';
+  // Raw logger downloads carry no track name: borrow it from a file recorded at the same place, open now or before.
+  const KNOWN_TRACKS = { MotorSportRanch: [32.523, -97.616], Hallett: [36.221, -96.592], 'Circuit of the Americas': [30.134, -97.637] };
+  function firstPos(f) {
+    if (!f.latCh) return null;
+    const la = f.latCh.data, lo = f.lonCh.data;
+    for (let k = 0; k < la.length; k++) if (!isNaN(la[k]) && !isNaN(lo[k])) return [la[k], lo[k]];
+    return null;
+  }
+  function trackAt(p) {
     const km = q => Math.hypot((q[0] - p[0]) * 111, (q[1] - p[1]) * 111 * Math.cos(p[0] * Math.PI / 180));
     for (const f of S.files) {
-      const q = f.meta.track && at(f);
+      const q = f.meta.track && firstPos(f);
       if (q && km(q) < 3) return f.meta.track;
     }
-    const known = { MotorSportRanch: [32.523, -97.616], Hallett: [36.221, -96.592], 'Circuit of the Americas': [30.134, -97.637] };
-    for (const [name, q] of Object.entries(known)) if (km(q) < 3) return name;
+    for (const [name, q] of Object.entries({ ...store.get('tracks', {}), ...KNOWN_TRACKS })) if (km(q) < 3) return name;
     return '';
+  }
+  function guessTrack(file) { const p = firstPos(file); return p ? trackAt(p) : ''; }
+  // remember where named tracks are, so later logger downloads (and the logger's session list) can be named too
+  function rememberTrack(file) {
+    const p = file.meta.track && firstPos(file);
+    if (!p || KNOWN_TRACKS[file.meta.track]) return;
+    store.set('tracks', { ...store.get('tracks', {}), [file.meta.track]: p.map(v => +v.toFixed(4)) });
   }
 
   function loadGpk(buf, name) {
@@ -88,6 +93,7 @@ const App = (() => {
     const file = S.files.find(f => f.format === 'drk' && baseName(f.fileName) === baseName(name));
     if (!file) { pendingGpk.set(baseName(name), gpk); toast(`${name}: GPS track loaded; open the matching .drk to use it`, 'info'); return; }
     DRK.attachGps(file, gpk);
+    rememberTrack(file);
     renderAll();
   }
 
@@ -99,10 +105,12 @@ const App = (() => {
       : /\.dat$/i.test(name) ? DAT.parse(buf, name)
       : head[0] === 0x3c && head[1] === 0x68 ? XRK.parse(buf, name)
       : head[0] === 0x50 && head[1] === 0x4b ? await RCZ.parse(buf, name) : DRK.parse(buf, name);
-    if (!file.meta.track) file.meta.track = guessTrack(file);
+    const named = !!file.meta.track;
+    if (!named) file.meta.track = guessTrack(file);
     if (S.files.some(f => f.fileName === name && f.durationMs === file.durationMs)) { toast(`${name} is already open`); return; }
     const gpk = pendingGpk.get(baseName(name));
     if (gpk && file.format === 'drk') { DRK.attachGps(file, gpk); pendingGpk.delete(baseName(name)); }
+    if (named) rememberTrack(file);
     S.files.push(file);
     if (file.truncated) toast(`${name}: file looks truncated, some data is missing`);
     if (file.syncNote) toast(`${name}: ${file.syncNote}`, 'info');
@@ -881,11 +889,55 @@ const App = (() => {
       const min = s.bytes / bps / 60;
       const tag = s.overwritten ? ' <span class="tag">OVERWRITTEN</span>' : s.count ? '' : ' <span class="tag">NO LAPS</span>';
       return `<label class="usb-row ${s.count && !s.overwritten ? '' : 'dim'}"><input type="checkbox" data-r="${s.record}" ${pre.has(s.record) ? 'checked' : ''} ${s.overwritten ? 'disabled' : ''}>
-        <span>Session ${s.record + 1}${tag}</span>
+        <span class="usb-main"><span>Session ${s.record + 1}${tag}</span>${s.overwritten ? '' : `<span class="usb-meta small muted" data-meta="${s.record}">${sessionMeta(s)}</span>`}</span>
         <span class="mono small">${min < 1 ? '<1' : '≈' + Math.round(min)} min</span>
         <span class="mono small muted">${(s.bytes / 1048576).toFixed(1)} MB</span></label>`;
     }).join('');
     $('#usbGo').hidden = false;
+    usb.peeking = peekSessions(usb);
+  }
+
+  // when and where a session was recorded, from the first GPS fix in its first sector: { date, lat, lon }, null if none
+  function sessionMeta(s) {
+    if (s.peek === undefined) return '';
+    if (!s.peek) return 'No GPS fix at the start';
+    const { date: d, lat, lon } = s.peek;
+    const when = d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) + ', ' +
+      d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    const pos = `${Math.abs(lat).toFixed(3)}°${lat < 0 ? 'S' : 'N'} ${Math.abs(lon).toFixed(3)}°${lon < 0 ? 'W' : 'E'}`;
+    const track = trackAt([lat, lon]);
+    return `${esc(when)} · <span title="${pos}">${esc(track || pos)}</span>`;
+  }
+
+  // Newest first. Pauses while a download runs and stops when the dialog closes (one transfer at a time on the logger).
+  async function peekSessions(u) {
+    const pending = u.list.slice().reverse().filter(s => !s.overwritten && s.bytes && s.peek === undefined);
+    const show = (s, html) => {
+      const el = document.querySelector(`#usbList [data-meta="${s.record}"]`);
+      if (el && usb === u) el.innerHTML = html;
+    };
+    u.list.forEach(s => s.peek !== undefined && show(s, sessionMeta(s)));   // a file opened since may name the track
+    pending.forEach(s => show(s, 'Reading date and place…'));
+    try {
+      for (const s of pending) {
+        if (u.stop) return;
+        try { s.peek = DAT.peek(await u.solo.head(s)); }
+        catch (e) {
+          u.solo.log(`peek session ${s.record + 1}: ${e.name}: ${e.message}`);
+          try { await u.solo.recover(); } catch { /* the download will report it */ }
+          return;
+        }
+        show(s, sessionMeta(s));
+      }
+    } finally {
+      pending.forEach(s => s.peek === undefined && show(s, ''));
+    }
+  }
+  async function stopPeeking(u) {
+    if (!u?.peeking) return;
+    u.stop = true;
+    await u.peeking;
+    u.peeking = null; u.stop = false;
   }
 
   async function downloadLogger() {
@@ -894,6 +946,7 @@ const App = (() => {
     if (!chosen.length) { usbStatus('Tick at least one session.'); return; }
     $('#usbGo').hidden = true;
     try {
+      await stopPeeking(usb);
       usbStatus(`Downloading ${chosen.length} session${chosen.length > 1 ? 's' : ''}…`); usbProgress(0);
       const buf = await SoloUSB.download(usb.solo, usb.cfg, usb.info, chosen, usbProgress);
       const probe = DAT.parse(buf, 'logger.dat');
@@ -909,6 +962,7 @@ const App = (() => {
       console.error(e); usbProgress(null); usbStatus('Download failed: ' + e.message); $('#usbGo').hidden = false;
       usbDiag([...(usb.solo.diag || []), `download: ${e.name}: ${e.message}`]);
     }
+    if (usb) usb.peeking = peekSessions(usb);
   }
 
   function saveLoggerDat() {
@@ -922,8 +976,10 @@ const App = (() => {
 
   async function closeLogger() {
     $('#usbModal').hidden = true;
-    if (usb?.solo) await usb.solo.finish();
+    const u = usb;
     usb = null;
+    await stopPeeking(u);
+    if (u?.solo) await u.solo.finish();
   }
 
   /* ---------- misc ---------- */

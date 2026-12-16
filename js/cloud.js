@@ -113,8 +113,72 @@ const Cloud = (() => {
 
   async function deleteFile(row) {
     await init();
+    // shared copies of its laps first: deleting the file deletes the lap rows that point at them
+    const shared = check(await sb.from('laps').select('data_path, sessions!inner(file_id)')
+      .eq('sessions.file_id', row.id).eq('owner', user.id).not('data_path', 'is', null));
+    if (shared.length) check(await sb.storage.from('shared-laps').remove(shared.map(l => l.data_path)));
     check(await sb.storage.from('logs').remove(row.parts.map(p => p.path)));
     check(await sb.from('files').delete().eq('id', row.id));
+  }
+
+  /* ---------- shared laps ---------- */
+
+  // The name shown on your shared laps, or null before you first share one.
+  async function profile() {
+    await init();
+    return check(await sb.from('profiles').select('display_name').eq('id', user.id).maybeSingle())?.display_name || null;
+  }
+  async function setProfile(name) {
+    await init();
+    check(await sb.from('profiles').upsert({ id: user.id, display_name: name, updated_at: new Date().toISOString() }));
+  }
+
+  // The lap rows of one of your saved files: [{ id, lap_index, kind, shared, data_path, sessions: { session_no } }].
+  async function lapsOf(fileId) {
+    await init();
+    return check(await sb.from('laps').select('id, lap_index, kind, shared, data_path, sessions!inner(session_no, file_id)')
+      .eq('sessions.file_id', fileId).eq('owner', user.id));
+  }
+
+  // Publish a compact copy of one lap (LapFile.encode) and mark it shared.
+  async function shareLap(lapId, buf) {
+    await init();
+    const path = `${user.id}/${lapId}.lap.gz`;
+    await sb.storage.from('shared-laps').remove([path]);   // a copy left over from an earlier share
+    check(await sb.storage.from('shared-laps').upload(path, await gzip(buf), { contentType: 'application/gzip' }));
+    try {
+      check(await sb.from('laps').update({ shared: true, shared_at: new Date().toISOString(), data_path: path }).eq('id', lapId));
+    } catch (e) { await sb.storage.from('shared-laps').remove([path]); throw e; }
+    return path;
+  }
+  async function unshareLap(lapId, path) {
+    await init();
+    check(await sb.from('laps').update({ shared: false, shared_at: null, data_path: null }).eq('id', lapId));
+    if (path) await sb.storage.from('shared-laps').remove([path]);
+  }
+
+  /*
+   * Shared laps (anyone's, yours included) recorded near a place (within ~3 km) or at a track of that name, fastest first.
+   * Each row: { id, owner, lap_no, lap_ms, started_at, data_path, session: {...}, driver }.
+   */
+  async function findShared({ lat, lon, track }) {
+    await init();
+    const near = isFinite(lat) && isFinite(lon)
+      ? `and(lat.gte.${(lat - 0.03).toFixed(4)},lat.lte.${(lat + 0.03).toFixed(4)},lon.gte.${(lon - 0.04).toFixed(4)},lon.lte.${(lon + 0.04).toFixed(4)})` : '';
+    const name = (track || '').replace(/[^\p{L}\p{N} ]+/gu, ' ').trim().replace(/\s+/g, '*');
+    const where = [near, name ? `track.ilike.*${name}*` : ''].filter(Boolean).join(',');
+    if (!where) return [];
+    const rows = check(await sb.from('laps')
+      .select('id, owner, lap_no, lap_ms, started_at, data_path, sessions!inner(track, track_config, car_year, car_make, car_model, air_temp_c, started_at)')
+      .eq('shared', true).or(where, { referencedTable: 'sessions' }).order('lap_ms').limit(300));
+    const owners = [...new Set(rows.map(r => r.owner))];
+    const names = owners.length ? check(await sb.from('profiles').select('id, display_name').in('id', owners)) : [];
+    const byId = new Map(names.map(p => [p.id, p.display_name]));
+    return rows.map(({ sessions: session, ...r }) => ({ ...r, session, driver: byId.get(r.owner) || 'A driver', mine: r.owner === user.id }));
+  }
+  async function openShared(row) {
+    await init();
+    return gunzip(check(await sb.storage.from('shared-laps').download(row.data_path)));
   }
 
   /*
@@ -139,6 +203,7 @@ const Cloud = (() => {
 
   return {
     enabled, init, signIn, signOut, listFiles, saveFile, updateSessions, openFile, deleteFile, airTemp, sha256,
+    profile, setProfile, lapsOf, shareLap, unshareLap, findShared, openShared,
     get user() { return user; },
     onUser(f) { listeners.add(f); },
   };

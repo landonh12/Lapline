@@ -52,7 +52,10 @@ so they don't load from a double-clicked `index.html`.
 - **My sessions** (optional): sign in with Google to save logs to your account, from files or straight from the logger,
   and open them again from any computer. Each session is saved with its track and configuration, car (year, make, model),
   start time and outside air temperature (historical weather from [Open-Meteo](https://open-meteo.com)). Runs on Supabase's
-  free plan; see [`supabase/SETUP.md`](supabase/SETUP.md). Sharing laps with other drivers is planned: the database already supports it.
+  free plan; see [`supabase/SETUP.md`](supabase/SETUP.md).
+- **Shared laps** (optional): share individual laps from the Laps tab, and compare against laps other drivers shared
+  at the same track (*Compare with shared laps* in the sidebar). A shared lap is a compact copy of just that lap
+  (every channel, ~25–100 KB), shown with the driver's chosen name, car, track configuration, date and air temperature.
 - **RaceRender export**: in the Laps tab, *Export for RaceRender (AiM CSV)* writes each selected lap (or whole session) of a `.drk`
   or a logger download (`.dat`) as a RaceStudio2-format CSV ("AIM CSV File", 10 Hz, every logger channel plus
   `GPS_Latitude`/`GPS_Longitude`/`GPS_Elevation`), so RaceRender's AiM import reads it directly. No RaceStudio2 needed.

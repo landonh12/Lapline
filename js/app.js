@@ -47,6 +47,7 @@ const App = (() => {
     return `${m}:${s.toFixed(3).padStart(6, '0')}`;
   }
   function lapName(s) {
+    if (s.file.format === 'shared') return `${s.file.meta.driver} · ${s.file.meta.vehicle}`;
     if (s.lap.kind === 'session') return `S${s.lap.session} full`;
     return `S${s.lap.session} L${s.lap.lapNo}` + (S.files.length > 1 ? ` · ${shortDate(s.file)}` : '');
   }
@@ -342,6 +343,7 @@ const App = (() => {
   function renderSidebar() {
     const el = $('#fileList');
     el.innerHTML = '';
+    $('#sharedBtn').hidden = !sharedBtnVisible();
     if (S.files.length > 1) {
       const allCollapsed = S.files.every(f => f.collapsed);
       const bar = document.createElement('div');
@@ -360,6 +362,7 @@ const App = (() => {
         <div class="sub">${esc(date)}${f.best ? ` · best <b class="mono">${lapTime(f.best.timeMs)}</b>` : ''}</div>
         ${f.latCh || f.format !== 'drk' ? '' : '<div class="sub" title="Open the .gpk with the same name from RaceStudio2\'s DATA folder for real GPS positions">No GPS track · add its .gpk</div>'}
         ${Cloud.user && f.cloudId ? '<div class="sub saved">Saved in My sessions</div>' : ''}
+        ${f.sharedInfo ? `<div class="sub saved">Shared lap${f.sharedInfo.config ? ' · ' + esc(f.sharedInfo.config) : ''}${f.sharedInfo.temp != null ? ' · ' + (S.units === 'imperial' ? Math.round(f.sharedInfo.temp * 9 / 5 + 32) + '°F' : Math.round(f.sharedInfo.temp) + '°C') : ''}</div>` : ''}
         ${Cloud.user && f.src && !f.cloudId ? `<button class="icon-btn cloud-save" title="Save to My sessions">${CLOUD_ICON}</button>` : ''}
         <button class="icon-btn close" title="Close file">×</button></div>`;
       card.querySelector('.close').onclick = e => { e.stopPropagation(); closeFile(fi); };
@@ -379,7 +382,7 @@ const App = (() => {
             const c = document.createElement('span');
             c.className = 'chip';
             c.title = 'Click to view · Ctrl/⌘-click to remove from the comparison';
-            c.innerHTML = `<span class="dot" style="background:${s.color}"></span>${s.lap.kind === 'session' ? `S${s.lap.session} full` : `S${s.lap.session} L${s.lap.lapNo}`}
+            c.innerHTML = `<span class="dot" style="background:${s.color}"></span>${f.format === 'shared' ? esc(f.meta.driver) : s.lap.kind === 'session' ? `S${s.lap.session} full` : `S${s.lap.session} L${s.lap.lapNo}`}
               <span class="mono muted">${lapTime(s.lap.timeMs)}</span>${si === 0 && S.sel.length > 1 ? '<span class="tag ref">REF</span>' : ''}`;
             c.onclick = e => toggleLap(f, s.lap, e.ctrlKey || e.metaKey || e.shiftKey);
             chips.appendChild(c);
@@ -391,26 +394,32 @@ const App = (() => {
       }
       for (const s of f.sessions) {
         const selW = S.sel.find(x => x.file === f && x.lap === s.whole);
-        const sh = document.createElement('div');
-        sh.className = 'session-h' + (selW ? ' sel' : '');
-        sh.title = 'Click to view the whole session (Ctrl/⌘-click to add)';
-        sh.innerHTML = `<span>Session ${s.no}</span><span>· ${s.laps.length} laps</span>
-          <span class="sw" style="${selW ? `background:${selW.color};border-color:${selW.color}` : ''}"></span>`;
-        sh.onclick = e => toggleLap(f, s.whole, e.ctrlKey || e.metaKey || e.shiftKey);
-        card.appendChild(sh);
+        if (f.format !== 'shared') {
+          const sh = document.createElement('div');
+          sh.className = 'session-h' + (selW ? ' sel' : '');
+          sh.title = 'Click to view the whole session (Ctrl/⌘-click to add)';
+          sh.innerHTML = `<span>Session ${s.no}</span><span>· ${s.laps.length} laps</span>
+            <span class="sw" style="${selW ? `background:${selW.color};border-color:${selW.color}` : ''}"></span>`;
+          sh.onclick = e => toggleLap(f, s.whole, e.ctrlKey || e.metaKey || e.shiftKey);
+          card.appendChild(sh);
+        }
         for (const l of s.laps) {
           const si = S.sel.findIndex(x => x.file === f && x.lap === l), sel = S.sel[si];
           const row = document.createElement('div');
           const isBest = f.best === l;
-          row.className = 'lap-row' + (sel ? ' sel' : '') + (l.kind !== 'lap' ? ' dim' : '') + (isBest ? ' best' : '');
+          const share = l.kind === 'lap' && f.cloudLaps?.get(lapKey(f, l));
+          row.className = 'lap-row' + (sel ? ' sel' : '') + (l.kind !== 'lap' ? ' dim' : '') + (isBest ? ' best' : '') + (f.cloudLaps ? ' can-share' : '');
           const d = l.kind === 'lap' && f.best ? l.timeMs - f.best.timeMs : null;
           row.innerHTML = `<span class="sw" style="${sel ? `background:${sel.color};border-color:${sel.color}` : ''}"></span>
             <span class="no">L${l.lapNo}</span>
             <span><span class="time mono">${lapTime(l.timeMs)}</span>${l.kind === 'out' ? '<span class="tag">OUT</span>' : l.kind === 'in' ? '<span class="tag">IN</span>' : ''}${isBest ? '<span class="tag best">BEST</span>' : ''}${si === 0 && S.sel.length > 1 ? '<span class="tag ref">REF</span>' : ''}</span>
-            <span class="delta mono">${d ? '+' + (d / 1000).toFixed(3) : ''}</span>`;
+            <span class="delta mono">${d ? '+' + (d / 1000).toFixed(3) : ''}</span>${!f.cloudLaps ? '' : !share ? '<span></span>'
+              : `<button class="lap-share${share.shared ? ' on' : ''}${share.busy ? ' busy' : ''}" title="${share.shared ? 'Shared with other drivers. Click to stop sharing.' : 'Share this lap so other drivers can compare with it'}">${SHARE_ICON}</button>`}`;
           row.title = 'Click to view · Ctrl/⌘-click or click the swatch to compare · Right-click a compared lap to make it the reference';
           row.onclick = e => toggleLap(f, l, e.ctrlKey || e.metaKey || e.shiftKey || e.target.classList.contains('sw'));
           row.oncontextmenu = e => { if (si > 0) { e.preventDefault(); makeRef(si); } };
+          const sb = row.querySelector('.lap-share');
+          if (sb) sb.onclick = e => { e.stopPropagation(); toggleShare(f, l); };
           card.appendChild(row);
         }
       }
@@ -631,7 +640,7 @@ const App = (() => {
     const cols = S.traces.slice(0, 4);
     const chs = ref.file.channels.filter(c => c.valid);
     let html = '<table><thead><tr><th style="text-align:left">Channel</th>' +
-      cols.map(t => `<th style="color:${t.sel.color}">${esc(t.sel.lap.kind === 'session' ? 'S' + t.sel.lap.session : 'L' + t.sel.lap.lapNo)}</th>`).join('') + '<th></th></tr></thead><tbody>';
+      cols.map(t => `<th style="color:${t.sel.color}">${esc(t.sel.file.format === 'shared' ? t.sel.file.meta.driver.split(' ')[0] : t.sel.lap.kind === 'session' ? 'S' + t.sel.lap.session : 'L' + t.sel.lap.lapNo)}</th>`).join('') + '<th></th></tr></thead><tbody>';
     html += `<tr><td>Lap time</td>${cols.map(() => '<td class="v"></td>').join('')}<td class="u">s</td></tr>`;
     html += `<tr><td>Distance</td>${cols.map(() => '<td class="v"></td>').join('')}<td class="u">${S.units === 'imperial' ? 'ft' : 'm'}</td></tr>`;
     for (const c of chs) html += `<tr class="pick" data-ch="${esc(c.name)}" title="Click to add as a chart"><td>${esc(c.label)}</td>${cols.map(() => '<td class="v"></td>').join('')}<td class="u">${esc(unitOf(c))}</td></tr>`;
@@ -985,6 +994,8 @@ const App = (() => {
     for (const f of S.files) {
       const all = f.laps.filter(l => l.kind === 'lap');
       const theo = theoretical(f, f.laps);
+      ensureCloudLaps(f);
+      const sharing = !!(Cloud.user && f.cloudId);
       const vmax = Math.max(...f.laps.map(l => lapStats(f, l).vmax).filter(isFinite));
       html += `<h2>${esc(f.meta.track)} · ${esc(f.meta.vehicle)} · ${esc(f.date ? f.date.toLocaleDateString() : '')}</h2>
       <div class="stats-row">
@@ -994,7 +1005,7 @@ const App = (() => {
         <div class="stat"><div class="k">Timed laps</div><div class="v">${all.length}</div><div class="s">${f.sessions.length} session${f.sessions.length > 1 ? 's' : ''} · ${Math.round(f.durationMs / 60000)} min on track</div></div>
       </div>`;
       const fast = f.best ? f.best.timeMs : 0, slow = fast * 1.06;   // bars cover best .. +6 %
-      html += `<div class="tbl-wrap"><table class="data"><thead><tr><th class="l">Lap</th><th>Time</th><th>Δ best</th><th class="l bar-cell">pace</th><th>Top speed</th><th>Max lat G</th><th>Max brake G</th><th>Full throttle</th><th>Max RPM</th><th>Water</th><th>Oil</th></tr></thead><tbody>`;
+      html += `<div class="tbl-wrap"><table class="data"><thead><tr><th class="l">Lap</th><th>Time</th><th>Δ best</th><th class="l bar-cell">pace</th><th>Top speed</th><th>Max lat G</th><th>Max brake G</th><th>Full throttle</th><th>Max RPM</th><th>Water</th><th>Oil</th>${sharing ? '<th title="Shared laps can be compared by other drivers">Share</th>' : ''}</tr></thead><tbody>`;
       for (const l of f.laps) {
         const st = lapStats(f, l), isSel = S.sel.some(s => s.file === f && s.lap === l);
         const w = l.kind === 'lap' && fast ? 4 + 96 * Math.max(0, 1 - (l.timeMs - fast) / (slow - fast)) : 0;
@@ -1009,9 +1020,10 @@ const App = (() => {
           <td>${isFinite(st.wot) ? st.wot.toFixed(0) + '%' : '–'}</td>
           <td>${isFinite(st.rpm) ? Math.round(st.rpm) : '–'}</td>
           <td>${isFinite(st.water) ? cF(st.water).toFixed(0) + '°' : '–'}</td>
-          <td>${isFinite(st.oil) ? cF(st.oil).toFixed(0) + '°' : '–'}</td></tr>`;
+          <td>${isFinite(st.oil) ? cF(st.oil).toFixed(0) + '°' : '–'}</td>${sharing ? `<td>${shareCell(f, l)}</td>` : ''}</tr>`;
       }
       html += '</tbody></table></div>';
+      if (Cloud.user && f.src && !f.cloudId) html += '<p class="muted small">Save this file to My sessions (the cloud button on its card) to share its laps with other drivers.</p>';
     }
     html += `<p class="muted small">Click a lap to open it in Analysis; Ctrl/⌘-click to add it to the comparison. Lap times are the logger's precise line-crossing times, the same ones RaceStudio2 shows.</p>
       <div class="export-row">
@@ -1019,6 +1031,11 @@ const App = (() => {
         <button class="btn" id="exportAim" title="One file per selected lap, in RaceStudio2's CSV export format (10 Hz, metric), from a .drk or a logger download (.dat). For a .drk, open the matching .gpk too so it includes GPS positions.">Export for RaceRender (AiM CSV)</button>
       </div>`;
     el.innerHTML = html;
+    el.querySelectorAll('.share-btn').forEach(b => b.onclick = e => {
+      e.stopPropagation();
+      const tr = b.closest('tr'), f = S.files[+tr.dataset.f];
+      toggleShare(f, f.laps[+tr.dataset.l]);
+    });
     el.querySelectorAll('tr.click').forEach(tr => tr.onclick = e => {
       const f = S.files[+tr.dataset.f], l = f.laps[+tr.dataset.l];
       const additive = e.ctrlKey || e.metaKey || e.shiftKey;
@@ -1027,6 +1044,15 @@ const App = (() => {
     });
     $('#exportCsv').onclick = exportCsv;
     $('#exportAim').onclick = exportAim;
+  }
+
+  function shareCell(f, l) {
+    if (l.kind !== 'lap') return '';
+    if (!f.cloudLaps) return '<span class="muted">…</span>';
+    const row = f.cloudLaps.get(lapKey(f, l));
+    if (!row) return '';
+    if (row.busy) return '<span class="muted small">Sharing…</span>';
+    return `<button class="share-btn${row.shared ? ' on' : ''}" title="${row.shared ? 'Shared with other drivers. Click to stop sharing.' : 'Let other drivers compare with this lap'}">${row.shared ? 'Shared' : 'Share'}</button>`;
   }
 
   /* ---------- channels tab ---------- */
@@ -1273,9 +1299,10 @@ const App = (() => {
       // a file opened from My sessions already has its hash (its stored .gpk is slimmed, so it would hash differently)
       if (!f.sha) { const h = await Cloud.sha256(f.src.map(p => p.buf)); f.sha = f.sha || h; }
       const id = cloudFiles?.find(r => r.sha256 === f.sha)?.id || null;
-      if (id !== (f.cloudId || null)) { f.cloudId = id; changed = true; }
+      if (id !== (f.cloudId || null)) { f.cloudId = id; f.cloudLaps = undefined; changed = true; }
+      ensureCloudLaps(f);
     }
-    if (changed) renderSidebar();
+    if (changed) { renderSidebar(); if (S.tab === 'laps') renderLaps(); }
   }
 
   async function cloudButton() {
@@ -1384,11 +1411,12 @@ const App = (() => {
       }));
       const parts = f.src.map(p => /\.gpk$/i.test(p.name) ? { ...p, store: DRK.slimGpk(p.buf) } : p);
       const r = await Cloud.saveFile({ name: f.fileName, format: f.format, parts, sessions }, status);
-      f.cloudId = r.id;
+      f.cloudId = r.id; f.cloudLaps = undefined;
       $('#saveModal').hidden = true;
       toast(r.existed ? `${f.fileName} was already in My sessions` : `Saved ${f.fileName} to My sessions`, 'info');
       await refreshCloud();
       renderSidebar(); renderCloudBtn();
+      if (S.tab === 'laps') renderLaps();
     } catch (e) {
       console.error(e);
       status('Couldn\'t save: ' + e.message);
@@ -1398,7 +1426,8 @@ const App = (() => {
   }
 
   function openCloudList() {
-    $('#cloudWho').textContent = Cloud.user?.email || '';
+    renderCloudWho();
+    if (myName === undefined) Cloud.profile().then(n => { myName = n; renderCloudWho(); }).catch(() => {});
     $('#cloudModal').hidden = false;
     renderCloudList();
     refreshCloud();
@@ -1457,9 +1486,10 @@ const App = (() => {
     if (!confirm(`Delete ${row.name} and its ${n} session${n === 1 ? '' : 's'} from My sessions? This can't be undone. Files open in Lapline stay open.`)) return;
     try {
       await Cloud.deleteFile(row);
-      S.files.forEach(f => { if (f.cloudId === row.id) f.cloudId = null; });
+      S.files.forEach(f => { if (f.cloudId === row.id) { f.cloudId = null; f.cloudLaps = undefined; } });
       await refreshCloud();
       renderSidebar();
+      if (S.tab === 'laps') renderLaps();
     } catch (e) {
       $('#cloudStatus').textContent = `Couldn't delete ${row.name}: ${e.message}`;
     }
@@ -1481,9 +1511,176 @@ const App = (() => {
     };
     for (const id of ['cloudModal', 'saveModal']) $('#' + id).onclick = e => { if (e.target.id === id) e.target.hidden = true; };
     window.addEventListener('keydown', e => { if (e.key === 'Escape') { $('#cloudModal').hidden = true; $('#saveModal').hidden = true; } });
-    Cloud.onUser(() => { renderCloudBtn(); renderSidebar(); refreshCloud(); });
+    initSharing();
+    Cloud.onUser(() => {
+      myName = undefined;
+      S.files.forEach(f => { f.cloudLaps = undefined; });
+      renderCloudBtn(); renderSidebar(); refreshCloud();
+    });
     Cloud.init().then(() => { renderCloudBtn(); if (Cloud.user) { renderSidebar(); refreshCloud(); } })
       .catch(e => { $('#cloudBtn').hidden = true; console.warn('My sessions unavailable:', e.message); });
+  }
+
+  /* ---------- shared laps: share your laps, compare with other drivers' ---------- */
+  let myName;              // the name on your shared laps: undefined until asked, null if not set yet
+  let sharedRows = null;   // the last search's results
+  let pendingShare = null; // the lap waiting for the share dialog
+
+  const SHARE_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><circle cx="18" cy="5" r="2.6"/><circle cx="6" cy="12" r="2.6"/><circle cx="18" cy="19" r="2.6"/><path d="M8.3 10.8l7.4-4.4M8.3 13.2l7.4 4.4" fill="none"/></svg>';
+  const lapKey = (f, l) => `${l.session}:${f.sessions.find(s => s.no === l.session).laps.indexOf(l)}`;
+  const carName = s => [s.car_year, s.car_make, s.car_model].filter(Boolean).join(' ');
+
+  // Which laps of a saved file are shared: f.cloudLaps maps lapKey -> its laps row (null while loading).
+  function ensureCloudLaps(f) {
+    if (!Cloud.user || !f.cloudId || f.cloudLaps !== undefined) return;
+    f.cloudLaps = null;
+    Cloud.lapsOf(f.cloudId).then(rows => {
+      f.cloudLaps = new Map(rows.map(r => [`${r.sessions.session_no}:${r.lap_index}`, r]));
+      renderSidebar();
+      if (S.tab === 'laps') renderLaps();
+    }).catch(e => { f.cloudLaps = undefined; toast('Shared laps: ' + e.message); });
+  }
+  const isShared = (f, l) => !!f.cloudLaps?.get(lapKey(f, l))?.shared;
+
+  async function toggleShare(f, l) {
+    const row = f.cloudLaps?.get(lapKey(f, l));
+    if (!row) return;
+    try {
+      if (row.shared) {
+        await Cloud.unshareLap(row.id, row.data_path);
+        Object.assign(row, { shared: false, data_path: null });
+        toast(`S${l.session} L${l.lapNo} is no longer shared`, 'info');
+      } else {
+        if (myName === undefined) myName = await Cloud.profile();
+        if (!myName) { pendingShare = { f, l }; openShareDialog(); return; }
+        row.busy = true; renderSidebar(); if (S.tab === 'laps') renderLaps();
+        const path = await Cloud.shareLap(row.id, LapFile.encode(f, l));
+        Object.assign(row, { shared: true, data_path: path });
+        toast(`Shared S${l.session} L${l.lapNo} (${lapTime(l.timeMs)}) as ${myName}`, 'info');
+      }
+    } catch (e) {
+      console.error(e);
+      toast(/quota|row-level security/i.test(e.message) ? 'Couldn\'t share: your cloud storage is full (100 MB per account)' : 'Couldn\'t share: ' + e.message);
+    } finally {
+      delete row.busy;
+      renderSidebar();
+      if (S.tab === 'laps') renderLaps();
+    }
+  }
+
+  // Asks for the name shown on shared laps, explaining what sharing shows. Also used to change the name.
+  function openShareDialog() {
+    const meta = Cloud.user?.user_metadata || {};
+    const parts = (meta.full_name || meta.name || '').trim().split(/\s+/).filter(Boolean);
+    const suggestion = parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0]}.` : parts[0] || '';
+    $('#shareName').value = myName || suggestion;
+    $('#shareGo').textContent = pendingShare ? 'Share lap' : 'Save name';
+    $('#shareStatus').textContent = '';
+    $('#shareModal').hidden = false;
+    $('#shareName').focus();
+  }
+  async function confirmShareDialog() {
+    const name = $('#shareName').value.trim().replace(/\s+/g, ' ');
+    if (!name || name.length > 40) { $('#shareStatus').textContent = 'Enter a name of up to 40 characters.'; return; }
+    $('#shareGo').disabled = true;
+    try {
+      await Cloud.setProfile(name);
+      myName = name;
+      $('#shareModal').hidden = true;
+      renderCloudWho();
+      const p = pendingShare; pendingShare = null;
+      if (p) await toggleShare(p.f, p.l);
+    } catch (e) {
+      $('#shareStatus').textContent = 'Couldn\'t save the name: ' + e.message;
+    } finally {
+      $('#shareGo').disabled = false;
+    }
+  }
+  function renderCloudWho() {
+    $('#cloudWho').innerHTML = esc(Cloud.user?.email || '') + (myName ? ` · shared laps show <b>${esc(myName)}</b> <button class="link-btn small" id="renameBtn">Change</button>` : '');
+    const b = $('#renameBtn');
+    if (b) b.onclick = () => { pendingShare = null; openShareDialog(); };
+  }
+
+  function sharedBtnVisible() { return !!(Cloud.user && S.files.length); }
+  async function openSharedList() {
+    const ref = S.sel[0]?.file || S.files[0];
+    if (!ref) return;
+    const pos = firstPos(ref), track = ref.meta.track;
+    $('#sharedWhere').textContent = track ? `at ${track}` : pos ? 'near this log' : '';
+    $('#sharedFilter').value = '';
+    $('#sharedModal').hidden = false;
+    sharedRows = null;
+    renderSharedList();
+    try {
+      sharedRows = await Cloud.findShared({ lat: pos?.[0], lon: pos?.[1], track: track || '' });
+      if (myName === undefined) myName = await Cloud.profile().catch(() => undefined);
+    } catch (e) {
+      sharedRows = [];
+      $('#sharedStatus').textContent = 'Couldn\'t search shared laps: ' + e.message;
+    }
+    renderSharedList();
+  }
+  function renderSharedList() {
+    const el = $('#sharedList');
+    $('#sharedStatus').textContent = sharedRows ? '' : 'Searching…';
+    if (!sharedRows) { el.innerHTML = ''; return; }
+    const q = $('#sharedFilter').value.trim().toLowerCase();
+    const rows = sharedRows.filter(r => !q || [r.driver, carName(r.session), r.session.track, r.session.track_config].join(' ').toLowerCase().includes(q));
+    if (!sharedRows.length) {
+      el.innerHTML = '<p class="muted small">No one has shared a lap here yet. Share your own from the Laps tab: open a lap file saved in My sessions and press Share next to a lap.</p>';
+      return;
+    }
+    const ref = S.sel[0]?.lap?.kind === 'lap' ? S.sel[0].lap.timeMs : null;
+    const temp = c => c == null ? '' : S.units === 'imperial' ? `${Math.round(c * 9 / 5 + 32)}°F` : `${Math.round(c)}°C`;
+    el.innerHTML = rows.map(r => {
+      const open = S.files.find(f => f.sharedId === r.id), d = ref ? (r.lap_ms - ref) / 1000 : null;
+      const when = r.started_at || r.session.started_at;
+      return `<button class="sh-row${open ? ' open' : ''}" data-id="${r.id}" title="${open ? 'Already open' : 'Compare with this lap'}">
+        <span class="mono"><b>${lapTime(r.lap_ms)}</b>${d != null ? ` <span class="muted">${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(3)}</span>` : ''}</span>
+        <span>${esc(r.driver)}${r.mine ? ' <span class="tag">YOU</span>' : ''}</span>
+        <span class="muted">${esc(carName(r.session) || 'Unknown car')}</span>
+        <span class="muted">${esc(r.session.track_config || '')}</span>
+        <span class="muted">${when ? new Date(when).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : ''}</span>
+        <span class="muted">${temp(r.session.air_temp_c)}</span></button>`;
+    }).join('') || '<p class="muted small">No shared laps match the filter.</p>';
+    el.querySelectorAll('.sh-row').forEach(b => b.onclick = () => compareShared(sharedRows.find(r => r.id === b.dataset.id)));
+  }
+
+  async function compareShared(row) {
+    let f = S.files.find(x => x.sharedId === row.id);
+    try {
+      if (!f) {
+        $('#sharedStatus').textContent = 'Downloading the lap…';
+        const buf = await Cloud.openShared(row);
+        f = LapFile.decode(buf, {
+          name: `${row.driver} · ${lapTime(row.lap_ms)}`,
+          meta: { track: row.session.track || '', vehicle: carName(row.session) || 'Unknown car', driver: row.driver },
+          date: new Date(row.started_at || row.session.started_at || Date.now()), lapNo: row.lap_no,
+        });
+        Object.assign(f, { sharedId: row.id, sharedInfo: { config: row.session.track_config, temp: row.session.air_temp_c, mine: row.mine } });
+        S.files.push(f);
+      }
+      if (!S.sel.some(s => s.file === f)) addSel(f, f.best);
+      $('#sharedModal').hidden = true;
+      S.view = null;
+      S.tab = 'analysis';
+      renderAll();
+    } catch (e) {
+      console.error(e);
+      $('#sharedStatus').textContent = 'Couldn\'t open the lap: ' + e.message;
+    }
+  }
+
+  function initSharing() {
+    $('#sharedBtn').onclick = openSharedList;
+    $('#sharedClose').onclick = () => { $('#sharedModal').hidden = true; };
+    $('#sharedFilter').oninput = renderSharedList;
+    $('#shareGo').onclick = confirmShareDialog;
+    $('#shareCancel').onclick = () => { $('#shareModal').hidden = true; pendingShare = null; };
+    $('#shareName').onkeydown = e => { if (e.key === 'Enter') confirmShareDialog(); };
+    for (const id of ['sharedModal', 'shareModal']) $('#' + id).onclick = e => { if (e.target.id === id) { e.target.hidden = true; pendingShare = null; } };
+    window.addEventListener('keydown', e => { if (e.key === 'Escape') { $('#sharedModal').hidden = true; $('#shareModal').hidden = true; pendingShare = null; } });
   }
 
   /* ---------- misc ---------- */

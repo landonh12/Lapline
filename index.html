@@ -37,6 +37,7 @@
     <aside class="sidebar" id="sidebar">
       <div class="side-empty" id="sideEmpty">No files loaded</div>
       <div id="fileList"></div>
+      <button class="btn side-shared" id="sharedBtn" hidden title="Compare with laps other drivers have shared here">Compare with shared laps</button>
       <button class="link-btn side-sample" id="sampleBtn" hidden>+ Open a sample log</button>
     </aside>
 
@@ -146,6 +147,27 @@
       <div class="modal-f"><span class="muted small">Click a session to open it. Air temperatures from <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a> · <a href="privacy.html" target="_blank">Privacy</a></span></div>
     </div>
   </div>
+  <div class="modal" id="sharedModal" hidden>
+    <div class="modal-card wide">
+      <div class="modal-h"><span>Shared laps <span class="muted" id="sharedWhere"></span></span><button class="icon-btn" id="sharedClose" title="Close">×</button></div>
+      <input class="text-in" id="sharedFilter" placeholder="Filter by driver, car or configuration" autocomplete="off">
+      <p class="muted small" id="sharedStatus"></p>
+      <div class="cloud-list" id="sharedList"></div>
+      <div class="modal-f"><span class="muted small">Click a lap to add it to the comparison; the difference is to your reference lap. Air temperatures from <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo.com</a></span></div>
+    </div>
+  </div>
+  <div class="modal" id="shareModal" hidden>
+    <div class="modal-card">
+      <div class="modal-h"><span>Share laps with other drivers</span></div>
+      <p class="small">Everyone signed in to Lapline can find and compare with a lap you share: all of its data (every channel,
+        including its GPS track), the track and configuration, your car, the date and time, the outside air temperature,
+        and the name below. Your email, your other laps and your log files stay private. You can stop sharing a lap at any time.</p>
+      <div class="form-grid"><label class="wide">Name shown on your shared laps<input id="shareName" maxlength="40" autocomplete="off"></label></div>
+      <p class="muted small" id="shareStatus"></p>
+      <div class="modal-f"><a class="small" href="privacy.html" target="_blank">Privacy</a><div class="spacer"></div>
+        <button class="btn" id="shareCancel">Cancel</button><button class="btn primary" id="shareGo">Share lap</button></div>
+    </div>
+  </div>
   <div class="toast" id="toast" hidden></div>
   <div class="drag-overlay" id="dragOverlay" hidden><div>Drop log files to open</div></div>
 
@@ -159,6 +181,7 @@
   <script src="js/charts.js"></script>
   <script src="js/cloud-config.js"></script>
   <script src="js/cloud.js"></script>
+  <script src="js/lapfile.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>

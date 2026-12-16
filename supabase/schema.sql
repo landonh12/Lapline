@@ -56,18 +56,27 @@ create table if not exists public.laps (
   unique (session_id, lap_index)
 );
 
+-- The name other drivers see on your shared laps (never your email). Created when you first share a lap.
+create table if not exists public.profiles (
+  id           uuid primary key default auth.uid() references auth.users on delete cascade,
+  display_name text not null check (char_length(btrim(display_name)) between 1 and 40),
+  updated_at   timestamptz not null default now()
+);
+
 create index if not exists files_owner_idx on public.files (owner, created_at desc);
 create index if not exists sessions_file_idx on public.sessions (file_id);
 create index if not exists sessions_owner_idx on public.sessions (owner, started_at desc);
 create index if not exists sessions_track_idx on public.sessions (track, track_config);
 create index if not exists laps_session_idx on public.laps (session_id);
 create index if not exists laps_shared_idx on public.laps (lap_ms) where shared;
+create index if not exists laps_data_path_idx on public.laps (data_path) where shared;
 
 -- ---------- row-level security: your own rows, plus shared laps and their sessions ----------
 
 alter table public.files enable row level security;
 alter table public.sessions enable row level security;
 alter table public.laps enable row level security;
+alter table public.profiles enable row level security;
 
 drop policy if exists "own files" on public.files;
 create policy "own files" on public.files for all to authenticated
@@ -94,16 +103,27 @@ create policy "add laps to own sessions" on public.laps for insert to authentica
   with check (owner = auth.uid() and exists (select 1 from public.sessions s where s.id = session_id and s.owner = auth.uid()));
 drop policy if exists "change own laps" on public.laps;
 create policy "change own laps" on public.laps for update to authenticated
-  using (owner = auth.uid()) with check (owner = auth.uid());
+  using (owner = auth.uid())
+  with check (owner = auth.uid() and (data_path is null or data_path like auth.uid()::text || '/%'));
 drop policy if exists "delete own laps" on public.laps;
 create policy "delete own laps" on public.laps for delete to authenticated
   using (owner = auth.uid());
 
+drop policy if exists "read profiles" on public.profiles;
+create policy "read profiles" on public.profiles for select to authenticated using (true);
+drop policy if exists "own profile" on public.profiles;
+create policy "own profile" on public.profiles for insert to authenticated with check (id = auth.uid());
+drop policy if exists "change own profile" on public.profiles;
+create policy "change own profile" on public.profiles for update to authenticated
+  using (id = auth.uid()) with check (id = auth.uid());
+drop policy if exists "delete own profile" on public.profiles;
+create policy "delete own profile" on public.profiles for delete to authenticated using (id = auth.uid());
+
 -- ---------- access ----------
 -- Newer Supabase projects don't expose tables to the API by default. Signed-in users may use the tables (the
 -- policies above still limit them to their own rows and shared laps); signed-out visitors get nothing.
-revoke all on public.files, public.sessions, public.laps from anon;
-grant select, insert, update, delete on public.files, public.sessions, public.laps to authenticated;
+revoke all on public.files, public.sessions, public.laps, public.profiles from anon;
+grant select, insert, update, delete on public.files, public.sessions, public.laps, public.profiles to authenticated;
 
 -- For the keep-alive GitHub Action: a request that reaches the database without being signed in.
 create or replace function public.ping() returns boolean language sql stable set search_path = '' as $$ select true $$;
@@ -136,9 +156,11 @@ drop policy if exists "delete own logs" on storage.objects;
 create policy "delete own logs" on storage.objects for delete to authenticated
   using (bucket_id = 'logs' and (storage.foldername(name))[1] = auth.uid()::text);
 
+-- A lap's copy is readable by everyone signed in only while the lap is marked shared.
 drop policy if exists "read shared laps" on storage.objects;
 create policy "read shared laps" on storage.objects for select to authenticated
-  using (bucket_id = 'shared-laps');
+  using (bucket_id = 'shared-laps' and ((storage.foldername(name))[1] = auth.uid()::text
+    or exists (select 1 from public.laps l where l.data_path = objects.name and l.shared)));
 drop policy if exists "upload own shared laps" on storage.objects;
 create policy "upload own shared laps" on storage.objects for insert to authenticated
   with check (bucket_id = 'shared-laps' and (storage.foldername(name))[1] = auth.uid()::text and public.storage_quota_left() > 0);

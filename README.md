@@ -56,6 +56,11 @@ so they don't load from a double-clicked `index.html`.
 - **Shared laps** (optional): share individual laps from the Laps tab, and compare against laps other drivers shared
   at the same track (*Compare with shared laps* in the sidebar). A shared lap is a compact copy of just that lap
   (every channel, ~25–100 KB), shown with the driver's chosen name, car, track configuration, date and air temperature.
+- **Setup** tab: standard channels (Speed, Throttle, Brake, Steering, RPM, Lateral/Longitudinal G, temperatures, …)
+  that make laps from different loggers comparable. Lapline picks each one's source channel and scaling (a 0/1 brake
+  switch and a 0–100 brake position both become 0–100 %; psi becomes bar); change any of them, and the choice is
+  remembered for that log format. Charts, brake/throttle markers and lap stats use them. A shared lap brings the
+  sharer's setup with it, and you can adjust it in Setup like your own logs: the choice is remembered for that driver.
 - **RaceRender export**: in the Laps tab, *Export for RaceRender (AiM CSV)* writes each selected lap (or whole session) of a `.drk`
   or a logger download (`.dat`) as a RaceStudio2-format CSV ("AIM CSV File", 10 Hz, every logger channel plus
   `GPS_Latitude`/`GPS_Longitude`/`GPS_Elevation`), so RaceRender's AiM import reads it directly. No RaceStudio2 needed.

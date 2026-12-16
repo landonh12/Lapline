@@ -51,7 +51,7 @@ const LapFile = (() => {
     }
     const head = {
       v: 1, startMs: lap.startMs - t0, spanMs: lap.spanMs, timeMs: lap.timeMs, durationMs: t1 - t0, channels: heads,
-      speed: file.speedCh?.name, heading: file.headingCh?.name, lat: file.latCh?.name, lon: file.lonCh?.name,
+      speed: file.speedCh?.name, heading: file.headingCh?.name, lat: file.latCh?.name, lon: file.lonCh?.name, fmt: file.format,
     };
     const hb = new TextEncoder().encode(JSON.stringify(head)), o0 = (8 + hb.length + 3) & ~3;
     const out = new Uint8Array(o0 + bodies.reduce((s, q) => s + q.byteLength, 0)), dv = new DataView(out.buffer);
@@ -73,6 +73,9 @@ const LapFile = (() => {
     const hl = dv.getUint32(4, true), head = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 8, hl)));
     if (head.v !== 1) throw new Error('this shared lap needs a newer Lapline');
     let o = (8 + hl + 3) & ~3;
+    // The sharer's standard channels ("std:x") arrive as ordinary channels named "shared:x": the receiving Lapline
+    // builds its own standard channels, starting from these unless its Setup says otherwise.
+    const rename = n => (n && n.startsWith('std:') ? 'shared:' + n.slice(4) : n);
     const channels = head.channels.map((c, id) => {
       const data = new Float32Array(c.n), scale = 10 ** c.dec;
       let prev = 0, valid = 0;
@@ -81,21 +84,23 @@ const LapFile = (() => {
         if (d === NAN) { data[k] = NaN; continue; }
         prev += d; data[k] = c.base + prev / scale; valid++;
       }
-      return { id, name: c.name, label: c.label, code: c.code, unit: c.unit, decimals: c.decimals, typ: c.typ,
+      const from = c.name.startsWith('std:') ? c.name.slice(4) : undefined;
+      return { id, name: rename(c.name), label: from ? `${c.label} (as shared)` : c.label, code: c.code, unit: c.unit, decimals: c.decimals, typ: c.typ,
+        fromStd: from,
         count: c.n, rate: c.rate, data, valid, lo: 0, hi: 0 };
     });
     const lap = { idx: 0, startMs: head.startMs, spanMs: head.spanMs, timeMs: head.timeMs, lapNo: info.lapNo || 1, session: 1, kind: 'lap' };
     const whole = { idx: -1, startMs: lap.startMs, spanMs: lap.spanMs, timeMs: lap.spanMs, lapNo: 0, session: 1, kind: 'session' };
     const file = {
-      fileName: info.name, format: 'shared', meta: info.meta, date: info.date || null, durationMs: head.durationMs,
+      fileName: info.name, format: 'shared', srcFormat: head.fmt || 'unknown', meta: info.meta, date: info.date || null, durationMs: head.durationMs,
       channels, laps: [lap], sessions: [{ no: 1, laps: [lap], whole, best: lap }], best: lap, truncated: false,
       masterRate: Math.min(50, Math.max(...channels.map(c => c.rate), 1)),
     };
     file.byName = new Map(channels.map(c => [c.name, c]));
-    file.speedCh = file.byName.get(head.speed) || channels.find(c => c.typ === 3001) || channels.find(c => c.unit === 'km/h');
-    file.headingCh = file.byName.get(head.heading);
-    file.latCh = file.byName.get(head.lat);
-    file.lonCh = file.byName.get(head.lon);
+    file.speedCh = file.byName.get(rename(head.speed)) || channels.find(c => c.typ === 3001) || channels.find(c => c.unit === 'km/h');
+    file.headingCh = file.byName.get(rename(head.heading));
+    file.latCh = file.byName.get(rename(head.lat));
+    file.lonCh = file.byName.get(rename(head.lon));
     if (!file.latCh || !file.lonCh) file.latCh = file.lonCh = undefined;
     return file;
   }

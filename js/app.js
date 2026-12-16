@@ -96,6 +96,7 @@ const App = (() => {
     const file = S.files.find(f => f.format === 'drk' && baseName(f.fileName) === baseName(name));
     if (!file) { pendingGpk.set(baseName(name), { gpk, buf, name }); toast(`${name}: GPS track loaded; open the matching .drk to use it`, 'info'); return; }
     DRK.attachGps(file, gpk);
+    applyStd(file);
     file.src = [file.src[0], { name, buf }];
     file.sha = null;
     rememberTrack(file);
@@ -118,6 +119,7 @@ const App = (() => {
     file.src = [{ name, buf }];   // the original bytes, for saving to My sessions
     const gpk = pendingGpk.get(baseName(name));
     if (gpk && file.format === 'drk') { DRK.attachGps(file, gpk.gpk); file.src.push({ name: gpk.name, buf: gpk.buf }); pendingGpk.delete(baseName(name)); }
+    applyStd(file);
     if (named) rememberTrack(file);
     S.files.push(file);
     if (file.truncated) toast(`${name}: file looks truncated, some data is missing`);
@@ -174,20 +176,150 @@ const App = (() => {
     }
   }
 
+  // the first charts: from the standard channels, so they read the same for any logger
   function defaultPanes(f) {
-    const find = pred => f.channels.find(c => c.valid && pred(c));
-    const panes = [];
-    const spd = f.speedCh; if (spd) panes.push({ chs: [spd.name] });
+    const has = id => !!stdCh(f, id), panes = [];
+    const group = ids => { const chs = ids.filter(has).map(id => 'std:' + id); if (chs.length) panes.push({ chs }); };
+    group(['speed']);
     panes.push({ chs: ['__delta'], short: true });
-    const thr = find(c => /PEDAL|THROTTLE|TPS/i.test(c.name));
-    const brk = find(c => /BRAKE/i.test(c.name));
-    if (thr || brk) panes.push({ chs: [thr, brk].filter(Boolean).map(c => c.name) });
-    const rpm = find(c => c.unit === 'rpm'); if (rpm) panes.push({ chs: [rpm.name] });
-    const lat = find(c => c.typ === 3003) || find(c => /lat.*acc/i.test(c.name));
-    const lon = find(c => c.typ === 3004) || find(c => /lon.*acc/i.test(c.name));
-    if (lat || lon) panes.push({ chs: [lat, lon].filter(Boolean).map(c => c.name) });
-    const st = find(c => /STEER/i.test(c.name)); if (st) panes.push({ chs: [st.name] });
+    group(['throttle', 'brake']);
+    group(['rpm']);
+    group(['lat_g', 'lon_g']);
+    group(['steering']);
     return panes;
+  }
+
+  /* ---------- standard channels (Setup tab) ----------
+   * Loggers name and scale the same quantity differently (BRAKE_SWITCH 0/1, a brake position 0..100, a pressure in
+   * psi). Each open file gets "std:<id>" channels for the fields below: a source channel times scale plus offset.
+   * The choice is automatic unless the user picks one in the Setup tab; picks are remembered per log format and
+   * channel name (store 'std': { field: [{ fmt, ch, scale, offset } | { fmt, ch: null }] }, newest first).
+   */
+  const STD = [
+    { id: 'speed', label: 'Speed', unit: 'km/h', note: 'distance and lap length come from this' },
+    { id: 'throttle', label: 'Throttle', unit: '%', pct: true },
+    { id: 'brake', label: 'Brake', unit: '%', pct: true, note: 'a switch, position or pressure, as 0–100 %' },
+    { id: 'brake_press', label: 'Brake pressure', unit: 'bar' },
+    { id: 'clutch', label: 'Clutch', unit: '%', pct: true },
+    { id: 'steering', label: 'Steering', unit: 'deg', note: 'flip with × −1 if left turns read positive' },
+    { id: 'rpm', label: 'RPM', unit: 'rpm' },
+    { id: 'gear', label: 'Gear', unit: '#' },
+    { id: 'lat_g', label: 'Lateral G', unit: 'g' },
+    { id: 'lon_g', label: 'Longitudinal G', unit: 'g' },
+    { id: 'water', label: 'Water temp', unit: '°C' },
+    { id: 'oil_temp', label: 'Oil temp', unit: '°C' },
+    { id: 'oil_press', label: 'Oil pressure', unit: 'bar' },
+  ];
+  // source unit -> [scale, offset] into the field's unit
+  const UNIT_TO = {
+    bar: { psi: [0.0689476, 0], kPa: [0.01, 0], mbar: [0.001, 0] },
+    'km/h': { mph: [1.609344, 0], 'm/s': [3.6, 0] },
+    '°C': { '°F': [5 / 9, -160 / 9], F: [5 / 9, -160 / 9] },
+    g: { 'm/s²': [1 / 9.80665, 0], 'm/s2': [1 / 9.80665, 0] },
+  };
+
+  function chRange(c) {
+    if (c._range) return c._range;
+    let lo = Infinity, hi = -Infinity, binary = true;
+    for (const v of c.data) {
+      if (isNaN(v)) continue;
+      if (v < lo) lo = v; if (v > hi) hi = v;
+      if (binary && v !== 0 && v !== 1) binary = false;
+    }
+    return (c._range = { lo, hi, moves: hi > lo, binary: binary && hi === 1 });
+  }
+  function autoSource(f, id, raw) {
+    const live = raw.filter(c => c.valid && chRange(c).moves);
+    const find = (re, not, pred) => live.find(c => re.test(c.name) && !(not && not.test(c.name)) && (!pred || pred(c)));
+    switch (id) {
+      case 'speed': return f.rawSpeedCh;
+      case 'throttle': return find(/PEDAL|PPS|THROTTLE|GAS|ACCEL.*POS/i, /BRAKE|CLUTCH/i) || find(/TPS/i);
+      case 'brake': return find(/BR(AKE|K).*PRES/i) || find(/BR(AKE|K).*POS/i) || find(/BRAKE|BRK/i, /TEMP|TMP|WEAR|BIAS/i);
+      case 'brake_press': return find(/BR(AKE|K).*PRES/i);
+      case 'clutch': return find(/CLUTCH/i);
+      case 'steering': return find(/STEER/i, null, c => c.unit === 'deg') || find(/STEER/i, /ANG2/i);
+      case 'rpm': return find(/RPM/i, /TURBO|WHEEL|WH_/i, c => c.unit === 'rpm') || live.find(c => c.unit === 'rpm');
+      case 'gear': return find(/GEAR/i, /OIL|TEMP|TMP/i);
+      case 'lat_g': return live.find(c => c.typ === 3003);
+      case 'lon_g': return live.find(c => c.typ === 3004);
+      case 'water': return find(/WATER|COOLANT|ECT\b|CLT\b/i, /PRES/i);
+      case 'oil_temp': return find(/OIL.?T|EOT\b/i, /GEAR|BOX|DIFF|PRES/i);
+      case 'oil_press': return find(/OIL.*PRES|EOP\b/i);
+    }
+    return null;
+  }
+  // Calibration that makes a source channel read in the field's terms.
+  function autoCal(fd, c) {
+    if (fd.pct) {
+      const r = chRange(c);
+      if (r.binary) return { scale: 100, offset: 0 };
+      const r0 = c.unit === '%' ? Math.min(0, r.lo) : r.lo, r100 = r.hi;
+      const k = r100 > r0 ? 100 / (r100 - r0) : 1;
+      return { scale: k, offset: -r0 * k };
+    }
+    const [scale, offset] = UNIT_TO[fd.unit]?.[c.unit] || [1, 0];
+    return { scale, offset };
+  }
+  function stdRules() { return store.get('std', {}); }
+  // Setup choices apply to your own logs of one format, or to one driver's shared laps of one format.
+  const setupKey = f => f.format === 'shared' ? `${f.srcFormat}@${f.ownerId || 'unknown'}` : f.format;
+  function resolveStd(f, fd, raw) {
+    const key = setupKey(f);
+    for (const r of stdRules()[fd.id] || []) {
+      if (r.fmt !== key) continue;
+      if (r.ch === null) return { src: null, rule: true };
+      const c = raw.find(x => x.name === r.ch);
+      if (c) return { src: c, scale: r.scale, offset: r.offset, rule: true };
+    }
+    const shared = raw.find(c => c.fromStd === fd.id);   // a shared lap: as the sharer set it up
+    if (shared) return { src: shared, scale: 1, offset: 0, rule: false, sharer: true };
+    const c = autoSource(f, fd.id, raw);
+    return c ? { src: c, ...autoCal(fd, c), rule: false } : { src: null, rule: false };
+  }
+
+  // (Re)build a file's std:* channels from its own channels.
+  function applyStd(f) {
+    const raw = f.channels.filter(c => !c.std);
+    if (!f.rawSpeedCh || !raw.includes(f.rawSpeedCh)) f.rawSpeedCh = raw.includes(f.speedCh) ? f.speedCh : raw.find(c => c.typ === 3001);
+    const out = [];
+    f.stdMap = {};
+    for (const fd of STD) {
+      const m = (f.stdMap[fd.id] = resolveStd(f, fd, raw));
+      if (!m.src) continue;
+      const s = m.src, same = m.scale === 1 && m.offset === 0;
+      out.push({ name: 'std:' + fd.id, label: fd.label, code: 'std ← ' + s.name, unit: fd.unit, std: fd.id,
+        decimals: fd.pct ? 1 : fd.unit === 'g' ? 2 : s.decimals, typ: 0, count: s.count, rate: s.rate, valid: s.valid, lo: 0, hi: 0,
+        data: same ? s.data : Float32Array.from(s.data, v => v * m.scale + m.offset) });
+    }
+    f.channels = raw.concat(out);
+    f.channels.forEach((c, i) => (c.id = i));
+    f.byName = new Map(f.channels.map(c => [c.name, c]));
+    f.speedCh = f.byName.get('std:speed') || f.rawSpeedCh;
+    delete f._pedals; delete f.pedalMax;
+    for (const l of [...f.laps, ...f.sessions.map(s => s.whole)]) { delete l._d; delete l._stats; delete l._aligned; }
+  }
+  const stdCh = (f, id) => f.byName.get('std:' + id);
+  // a file's channels with data, standard ones first
+  const listChannels = f => { const v = f.channels.filter(c => c.valid); return [...v.filter(c => c.name.startsWith('std:')), ...v.filter(c => !c.name.startsWith('std:'))]; };
+
+  // Remember a pick (channel name, or null for none) and the calibration for files of this format.
+  function setStdRule(f, id, ch, cal) {
+    const key = setupKey(f), all = stdRules(), list = (all[id] || []).filter(r => r.fmt !== key || (ch !== null && r.ch !== null && r.ch !== ch));
+    list.unshift(ch === null ? { fmt: key, ch: null } : { fmt: key, ch, scale: cal.scale, offset: cal.offset });
+    all[id] = list;
+    store.set('std', all);
+    restd(key);
+  }
+  function resetStdRule(f, id) {
+    const key = setupKey(f), all = stdRules();
+    all[id] = (all[id] || []).filter(r => r.fmt !== key);
+    store.set('std', all);
+    restd(key);
+  }
+  function restd(key) {
+    S.files.filter(f => setupKey(f) === key).forEach(applyStd);
+    S.view = null;
+    renderAll();
   }
 
   /* ---------- selection ---------- */
@@ -328,7 +460,7 @@ const App = (() => {
     $('#dropzone').hidden = has;
     $('#sideEmpty').hidden = has;
     $('#sampleBtn').hidden = !has;
-    for (const t of ['analysis', 'laps', 'channels']) $('#view-' + t).hidden = !has || S.tab !== t;
+    for (const t of ['analysis', 'laps', 'setup', 'channels']) $('#view-' + t).hidden = !has || S.tab !== t;
     document.querySelectorAll('#tabs button').forEach(b => b.classList.toggle('active', b.dataset.tab === S.tab));
     document.querySelectorAll('#xmode button').forEach(b => b.classList.toggle('active', b.dataset.v === S.xMode));
     document.querySelectorAll('#units button').forEach(b => b.classList.toggle('active', b.dataset.v === S.units));
@@ -337,6 +469,7 @@ const App = (() => {
     buildTraces();
     if (S.tab === 'analysis') { renderLegend($('#lapLegend')); renderPanes($('#panes'), S.panes); buildReadout(); renderTrackSat(); renderPedalBtn(); renderTurns(); schedule(); }
     if (S.tab === 'laps') renderLaps();
+    if (S.tab === 'setup') renderSetup();
     if (S.tab === 'channels') renderChannels();
   }
 
@@ -467,7 +600,11 @@ const App = (() => {
       });
       const add = document.createElement('select');
       add.innerHTML = `<option value="">+ channel</option><option value="__delta">Time delta</option>` +
-        (ref ? ref.channels.filter(c => c.valid).map(c => `<option value="${esc(c.name)}">${esc(c.label)} (${esc(unitOf(c))})</option>`).join('') : '');
+        (ref ? (() => {
+          const opt = c => `<option value="${esc(c.name)}">${esc(c.label)} (${esc(unitOf(c))})</option>`, all = listChannels(ref);
+          const std = all.filter(c => c.name.startsWith('std:')), rest = all.filter(c => !c.name.startsWith('std:'));
+          return std.length ? `<optgroup label="Standard">${std.map(opt).join('')}</optgroup><optgroup label="All channels">${rest.map(opt).join('')}</optgroup>` : rest.map(opt).join('');
+        })() : '');
       add.onchange = () => { if (add.value) { p.chs.push(add.value); savePanes(); renderAll(); } };
       head.appendChild(add);
       const x = document.createElement('button');
@@ -638,7 +775,7 @@ const App = (() => {
     const ref = S.sel[0];
     if (!ref) return;
     const cols = S.traces.slice(0, 4);
-    const chs = ref.file.channels.filter(c => c.valid);
+    const chs = listChannels(ref.file);
     let html = '<table><thead><tr><th style="text-align:left">Channel</th>' +
       cols.map(t => `<th style="color:${t.sel.color}">${esc(t.sel.file.format === 'shared' ? t.sel.file.meta.driver.split(' ')[0] : t.sel.lap.kind === 'session' ? 'S' + t.sel.lap.session : 'L' + t.sel.lap.lapNo)}</th>`).join('') + '<th></th></tr></thead><tbody>';
     html += `<tr><td>Lap time</td>${cols.map(() => '<td class="v"></td>').join('')}<td class="u">s</td></tr>`;
@@ -814,12 +951,7 @@ const App = (() => {
   /* ---------- braking and on-throttle points ---------- */
   // the driver's pedal channels, by name: throttle prefers the pedal/grip position over the throttle body (TPS)
   function pedalChannels(f) {
-    if (f._pedals) return f._pedals;
-    const find = (re, not) => f.channels.find(c => c.valid && re.test(c.name) && !(not && not.test(c.name)));
-    return (f._pedals = {
-      thr: find(/PEDAL|PPS|THROTTLE|GAS/i, /BRAKE|CLUTCH/i) || find(/TPS/i),
-      brk: find(/BRAKE|BRK/i, /TEMP|TMP|WEAR|BIAS/i),
-    });
+    return f._pedals || (f._pedals = { thr: stdCh(f, 'throttle'), brk: stdCh(f, 'brake') });
   }
   const rangeOf = a => { let lo = Infinity, hi = -Infinity; for (const x of a) { if (x < lo) lo = x; if (x > hi) hi = x; } return [lo, hi]; };
 
@@ -950,21 +1082,21 @@ const App = (() => {
   function lapStats(file, lap) {
     if (lap._stats) return lap._stats;
     const d = DRK.lapData(file, lap);
-    const find = pred => file.channels.find(c => c.valid && pred(c));
+    const find = id => stdCh(file, id);
     const get = c => c ? d.series(c) : null;
     const max = a => { let m = -Infinity; if (a) for (const v of a) if (v > m) m = v; return isFinite(m) ? m : NaN; };
     const min = a => { let m = Infinity; if (a) for (const v of a) if (v < m) m = v; return isFinite(m) ? m : NaN; };
-    const lat = get(find(c => c.typ === 3003)), lon = get(find(c => c.typ === 3004));
-    const thrCh = find(c => /PEDAL|THROTTLE|TPS/i.test(c.name)), thr = get(thrCh);
+    const lat = get(find('lat_g')), lon = get(find('lon_g'));
+    const thrCh = find('throttle'), thr = get(thrCh);
     if (thrCh && file.pedalMax == null) { file.pedalMax = 0; for (const v of thrCh.data) if (v > file.pedalMax && v <= 100) file.pedalMax = v; }
     const s = {
       vmax: max(get(file.speedCh)),
       latG: lat ? Math.max(max(lat), -min(lat)) : NaN,
       brakeG: lon ? -min(lon) : NaN,
-      rpm: max(get(find(c => c.unit === 'rpm'))),
+      rpm: max(get(find('rpm'))),
       wot: thr ? thr.filter(v => v >= 0.95 * file.pedalMax).length / thr.length * 100 : NaN,
-      water: max(get(find(c => /WATER/i.test(c.name)))),
-      oil: max(get(find(c => /OIL_TEM/i.test(c.name)))),
+      water: max(get(find('water'))),
+      oil: max(get(find('oil_temp'))),
       len: d.len,
     };
     return (lap._stats = s);
@@ -1053,6 +1185,77 @@ const App = (() => {
     if (!row) return '';
     if (row.busy) return '<span class="muted small">Sharing…</span>';
     return `<button class="share-btn${row.shared ? ' on' : ''}" title="${row.shared ? 'Shared with other drivers. Click to stop sharing.' : 'Let other drivers compare with this lap'}">${row.shared ? 'Shared' : 'Share'}</button>`;
+  }
+
+  /* ---------- setup tab: which channel feeds each standard field, and how it's scaled ---------- */
+  let setupFile = null;
+  function renderSetup() {
+    const el = $('#setupView'), own = S.files;
+    if (!own.length) { el.innerHTML = '<p class="muted">Open a log to set up its channels.</p>'; return; }
+    if (!own.includes(setupFile)) setupFile = own.includes(S.sel[0]?.file) ? S.sel[0].file : own[0];
+    const f = setupFile, raw = f.channels.filter(c => !c.std && c.valid);
+    const num = v => (Math.abs(v) < 1e-4 ? 0 : +(+v).toPrecision(6));   // no float noise like -0.0000034 in the boxes
+    const isShared = f.format === 'shared', fmt = isShared ? f.srcFormat : f.format;
+    const fileLabel = x => x.format === 'shared' ? `${x.meta.driver}'s lap (shared)` : x.fileName;
+    const pick = own.length > 1 ? `<div class="seg setup-files">${own.map((x, i) => `<button data-i="${i}" class="${x === f ? 'active' : ''}">${esc(fileLabel(x))}</button>`).join('')}</div>` : '';
+    const scope = isShared
+      ? `your choices are remembered for all of <b>${esc(f.meta.driver)}</b>'s shared laps${fmt !== 'unknown' ? ` from <b>.${esc(fmt)}</b> logs` : ''}.
+         It starts from ${esc(f.meta.driver)}'s own setup where the lap carries one (the "as shared" channels).`
+      : `your choices are remembered for every <b>.${esc(fmt)}</b> file of yours with the same channel.`;
+    let html = `<h2>Setup · ${esc(fileLabel(f))}</h2>${pick}
+      <p class="muted small">Standard channels let laps from different loggers and different drivers line up: pick the channel that measures
+      each one and how to scale it. Lapline suggests one automatically; ${scope}
+      Standard channels appear first in each chart's <i>+ channel</i> list, and the brake/throttle markers and lap stats use them.</p>
+      <div class="tbl-wrap"><table class="data setup"><thead><tr><th class="l">Standard channel</th><th class="l">From</th><th class="l">Scaling</th><th class="l">Result on this log</th></tr></thead><tbody>`;
+    for (const fd of STD) {
+      const m = f.stdMap?.[fd.id] || {}, c = m.src, out = stdCh(f, fd.id);
+      const opts = `<option value="">— none —</option>` + raw.map(x => {
+        const r = chRange(x);
+        return `<option value="${esc(x.name)}"${x === c ? ' selected' : ''}>${esc(x.label)}${x.unit ? ` (${esc(x.unit)})` : ''}${r.moves ? '' : ' · constant'}</option>`;
+      }).join('');
+      let cal = '';
+      if (c && fd.pct) {
+        const r0 = -m.offset / m.scale, r100 = r0 + 100 / m.scale;
+        const u = c.unit && c.unit !== '#' ? ` <span class="muted">${esc(c.unit)}</span>` : '';
+        cal = `<span class="cal"><span>0 % at <input data-k="r0" value="${num(r0)}">${u}</span><span>100 % at <input data-k="r100" value="${num(r100)}">${u}</span></span>`;
+      } else if (c) {
+        cal = `<span class="cal"><span>× <input data-k="scale" value="${num(m.scale)}"></span><span>+ <input data-k="offset" value="${num(m.offset)}"></span></span>`;
+      }
+      const res = out ? (() => { const r = chRange(out); return r.lo <= r.hi ? `${fmtVal(out, r.lo)} … ${fmtVal(out, r.hi)} ${esc(unitOf(out))}` : '–'; })() : '';
+      html += `<tr data-id="${fd.id}"><td><b>${esc(fd.label)}</b>${fd.note ? `<div class="muted small">${esc(fd.note)}</div>` : ''}
+          ${m.rule ? '<div class="small">Your choice · <button class="link-btn small setup-reset" title="Go back to what Lapline picks automatically">use automatic</button></div>'
+            : m.sharer ? `<div class="muted small">as ${esc(f.meta.driver)} set it up</div>` : ''}</td>
+        <td class="l"><select class="setup-src">${opts}</select></td><td class="l">${cal}</td><td class="l mono small">${res}</td></tr>`;
+    }
+    const usesStd = S.panes?.some(p => p.chs.some(n => n.startsWith('std:')));
+    html += `</tbody></table></div>
+      <p class="muted small">${usesStd ? 'Your charts use standard channels.' : 'Your charts show this logger\'s own channels, so laps from other loggers may not appear in them.'}
+      <button class="link-btn small" id="stdPanes">Reset the Analysis charts to standard channels</button></p>`;
+    el.innerHTML = html;
+    $('#stdPanes').onclick = () => { S.panes = defaultPanes(f); savePanes(); S.tab = 'analysis'; renderAll(); };
+    el.querySelectorAll('.setup-files button').forEach(b => b.onclick = () => { setupFile = own[+b.dataset.i]; renderSetup(); });
+    el.querySelectorAll('tr[data-id]').forEach(tr => {
+      const fd = STD.find(x => x.id === tr.dataset.id), m = f.stdMap?.[fd.id] || {};
+      tr.querySelector('.setup-src').onchange = e => {
+        const c = raw.find(x => x.name === e.target.value);
+        setStdRule(f, fd.id, c ? c.name : null, c ? autoCal(fd, c) : null);
+      };
+      const reset = tr.querySelector('.setup-reset');
+      if (reset) reset.onclick = () => resetStdRule(f, fd.id);
+      tr.querySelectorAll('input').forEach(inp => inp.onchange = () => {
+        const v = k => parseFloat(tr.querySelector(`input[data-k="${k}"]`).value);
+        let cal;
+        if (fd.pct) {
+          const r0 = v('r0'), r100 = v('r100');
+          if (!isFinite(r0) || !isFinite(r100) || r0 === r100) { toast('Enter two different numbers for 0 % and 100 %'); renderSetup(); return; }
+          cal = { scale: 100 / (r100 - r0), offset: -r0 * 100 / (r100 - r0) };
+        } else {
+          cal = { scale: v('scale'), offset: v('offset') };
+          if (!isFinite(cal.scale) || !isFinite(cal.offset) || !cal.scale) { toast('Enter a number to multiply by (not 0) and one to add'); renderSetup(); return; }
+        }
+        setStdRule(f, fd.id, m.src.name, cal);
+      });
+    });
   }
 
   /* ---------- channels tab ---------- */
@@ -1378,7 +1581,7 @@ const App = (() => {
 
   async function saveToCloud() {
     const year = $('#fYear').value.trim();
-    if (year && !/^(19|20)\d\d$/.test(year)) { $('#saveStatus').textContent = 'Year should look like 2004.'; return; }
+    if (year && !/^(19|20)\d\d$/.test(year)) { $('#saveStatus').textContent = 'Enter the year as 4 digits.'; return; }
     const meta = {
       track: $('#fTrack').value.trim() || null, track_config: $('#fConfig').value.trim() || null,
       car_year: year ? +year : null, car_make: $('#fMake').value.trim() || null, car_model: $('#fModel').value.trim() || null,
@@ -1511,6 +1714,16 @@ const App = (() => {
     };
     for (const id of ['cloudModal', 'saveModal']) $('#' + id).onclick = e => { if (e.target.id === id) e.target.hidden = true; };
     window.addEventListener('keydown', e => { if (e.key === 'Escape') { $('#cloudModal').hidden = true; $('#saveModal').hidden = true; } });
+    // With one popup over another, Escape closes only the top one (runs before the handlers that close them all).
+    window.addEventListener('keydown', e => {
+      if (e.key !== 'Escape') return;
+      const open = [...document.querySelectorAll('.modal:not([hidden])')];
+      if (open.length < 2) return;
+      const top = open.reduce((a, b) => (+getComputedStyle(b).zIndex >= +getComputedStyle(a).zIndex ? b : a));
+      top.hidden = true;
+      if (top.id === 'shareModal') pendingShare = null;
+      e.stopImmediatePropagation();
+    }, true);
     initSharing();
     Cloud.onUser(() => {
       myName = undefined;
@@ -1658,7 +1871,8 @@ const App = (() => {
           meta: { track: row.session.track || '', vehicle: carName(row.session) || 'Unknown car', driver: row.driver },
           date: new Date(row.started_at || row.session.started_at || Date.now()), lapNo: row.lap_no,
         });
-        Object.assign(f, { sharedId: row.id, sharedInfo: { config: row.session.track_config, temp: row.session.air_temp_c, mine: row.mine } });
+        Object.assign(f, { sharedId: row.id, ownerId: row.owner, sharedInfo: { config: row.session.track_config, temp: row.session.air_temp_c, mine: row.mine } });
+        applyStd(f);
         S.files.push(f);
       }
       if (!S.sel.some(s => s.file === f)) addSel(f, f.best);

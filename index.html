@@ -17,6 +17,7 @@
     <nav class="tabs" id="tabs">
       <button data-tab="analysis" class="active">Analysis</button>
       <button data-tab="laps">Laps</button>
+      <button data-tab="setup">Setup</button>
       <button data-tab="channels">Channels</button>
     </nav>
     <div class="spacer"></div>
@@ -89,6 +90,10 @@
         <div id="lapsView"></div>
       </section>
 
+      <section class="view" id="view-setup" hidden>
+        <div id="setupView"></div>
+      </section>
+
       <section class="view" id="view-channels" hidden>
         <div id="channelsView"></div>
       </section>
@@ -125,9 +130,9 @@
       <div class="form-grid">
         <label>Track<input id="fTrack" list="dlTracks" autocomplete="off"></label>
         <label>Configuration<input id="fConfig" list="dlConfigs" autocomplete="off" placeholder="e.g. Full course, clockwise"></label>
-        <label>Car year<input id="fYear" inputmode="numeric" maxlength="4" autocomplete="off" placeholder="2004"></label>
-        <label>Make<input id="fMake" list="dlMakes" autocomplete="off" placeholder="BMW"></label>
-        <label class="wide">Model<input id="fModel" list="dlModels" autocomplete="off" placeholder="330Ci"></label>
+        <label>Car year<input id="fYear" inputmode="numeric" maxlength="4" autocomplete="off"></label>
+        <label>Make<input id="fMake" list="dlMakes" autocomplete="off"></label>
+        <label class="wide">Model<input id="fModel" list="dlModels" autocomplete="off"></label>
       </div>
       <datalist id="dlTracks"></datalist><datalist id="dlConfigs"></datalist><datalist id="dlMakes"></datalist><datalist id="dlModels"></datalist>
       <p class="muted small" id="saveStatus"></p>

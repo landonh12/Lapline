@@ -411,9 +411,10 @@ const DRK = (() => {
   // CSV columns [name, unit, channel]: a .drk's channels as stored; for a .dat, the same columns RaceStudio2's .drk
   // would have (logger channels in slot order, then its GPS block), so RaceRender projects work with either.
   function aimColumns(file) {
-    if (file.format !== 'dat') return file.channels.filter(c => c.code !== 'gpk').map(c => [c.name, c.unit || '#', c]);
-    const logger = file.channels.filter(c => c.slot != null).sort((a, b) => a.slot - b.slot);
-    const gps = file.channels.filter(c => c.slot == null);
+    const own = file.channels.filter(c => !c.std);   // the logger's channels, not Lapline's standard ones
+    if (file.format !== 'dat') return own.filter(c => c.code !== 'gpk').map(c => [c.name, c.unit || '#', c]);
+    const logger = own.filter(c => c.slot != null).sort((a, b) => a.slot - b.slot);
+    const gps = own.filter(c => c.slot == null);
     return [...logger.map(c => [c.name, c.unit || '#', c]), ...RS2_GPS.map(([name, unit, is]) => [name, unit, gps.find(is) || null])];
   }
 

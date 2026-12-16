@@ -290,6 +290,8 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 
 /* My sessions */
 .modal-card.wide { width: min(760px, 100%); }
+/* dialogs opened from inside My sessions or Shared laps sit on top of them */
+#saveModal, #shareModal { z-index: 75; }
 .cloud-acct { display: flex; align-items: center; gap: 10px; font-weight: 400; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
 .form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
@@ -352,3 +354,17 @@ body.row-resizing { cursor: row-resize; user-select: none; }
 .lap-share.busy { opacity: .5; animation: pulse 1s infinite alternate; }
 @keyframes pulse { to { opacity: .15; } }
 @media (hover: none) { .lap-share { opacity: .6; } }
+
+/* setup tab */
+table.setup td { vertical-align: middle; }
+table.setup select { font: inherit; font-size: 13px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: 6px; padding: 4px 6px; width: 100%; max-width: 210px; }
+table.setup .cal { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 12.5px; }
+table.setup .cal > span { white-space: nowrap; }
+table.setup .cal input { width: 58px; font: inherit; font-size: 12.5px; color: var(--text); background: var(--panel-2);
+  border: 1px solid var(--line); border-radius: 6px; padding: 3px 6px; text-align: right; }
+table.setup input:focus, table.setup select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.setup-files { flex-wrap: wrap; margin: 0 0 10px; width: fit-content; }
+table.setup td:first-child { width: 24%; }
+table.setup td:nth-child(2) { min-width: 170px; }
+table.setup td:nth-child(4) { white-space: nowrap; }

@@ -30,7 +30,7 @@ so they don't load from a double-clicked `index.html`.
   Each channel gets its own y scale. Drag, Ctrl/⌘+wheel or pinch to zoom (the plain wheel scrolls the page), shift+wheel or a sideways swipe to pan, double-click to reset;
   arrow keys nudge the cursor.
 - **Braking and on-throttle points**: the **Brake/throttle** button on the Track card marks where each compared lap starts
-  braking (red ▼) and gets back on the throttle (green ▲), ringed in the lap's color when comparing. Braking points come from
+  braking (▼) and gets back on the throttle (▲), in the lap's color. Braking points come from
   a brake channel if the log has one, else from where the car starts slowing; throttle points from a throttle/pedal channel
   (held open 0.3 s, so downshift blips don't count), else from where the speed starts rising (shown as "Accel"). Hover the button
   to see which channels were used.

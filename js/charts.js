@@ -236,21 +236,26 @@ const Charts = (() => {
       ctx.beginPath(); ctx.rect(sx - 4, sy - 4, 8, 8); ctx.fill(); ctx.stroke();
     }
 
-    // braking (▼ red) and on-throttle (▲ green) points, ringed in their lap's color when laps are compared
-    const tri = (a, b, down, s = 6) => {
+    // braking (▼) and on-throttle (▲) points, filled with their lap's color: a dark casing, then the fill, then a thin
+    // light rim, so they stand out on the speed-colored line and on imagery alike
+    const tri = (a, b, down, s = 8) => {
       ctx.beginPath();
-      if (down) { ctx.moveTo(a - s, b - s * 0.8); ctx.lineTo(a + s, b - s * 0.8); ctx.lineTo(a, b + s); }
-      else { ctx.moveTo(a - s, b + s * 0.8); ctx.lineTo(a + s, b + s * 0.8); ctx.lineTo(a, b - s); }
-      ctx.closePath(); ctx.fill(); ctx.stroke();
+      if (down) { ctx.moveTo(a - s, b - s * 0.85); ctx.lineTo(a + s, b - s * 0.85); ctx.lineTo(a, b + s); }
+      else { ctx.moveTo(a - s, b + s * 0.85); ctx.lineTo(a + s, b + s * 0.85); ctx.lineTo(a, b - s); }
+      ctx.closePath();
     };
-    const MARK = { brake: '#ef4444', throttle: '#22c55e' };
+    const mark = (a, b, kind, color, s) => {
+      tri(a, b, kind === 'brake', s);
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.lineWidth = 4.5; ctx.stroke();
+      ctx.fillStyle = color; ctx.fill();
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke();
+    };
     for (const m of o.marks || []) {
       if (isNaN(m.x) || isNaN(m.y)) continue;
       const [a, b] = P(m.x, m.y);
       ctx.globalAlpha = zoomed && (m.at < o.view[0] || m.at > o.view[1]) ? 0.3 : 1;
-      ctx.fillStyle = MARK[m.kind];
-      ctx.strokeStyle = m.ring || (o.sat ? '#fff' : css('--panel')); ctx.lineWidth = m.ring ? 2 : 1.5;
-      tri(a, b, m.kind === 'brake');
+      mark(a, b, m.kind, m.color || css('--accent'));
     }
     ctx.globalAlpha = 1;
     if (o.marks && o.marks.length && o.markNames) {
@@ -261,9 +266,9 @@ const Charts = (() => {
         ctx.fillStyle = 'rgba(0,0,0,.55)';
         ctx.beginPath(); ctx.roundRect ? ctx.roundRect(lx - 6, ly - 10, wTot + 12, 20, 6) : ctx.rect(lx - 6, ly - 10, wTot + 12, 20); ctx.fill();
       }
-      ctx.lineWidth = 1; ctx.strokeStyle = o.sat ? '#fff' : css('--panel');
-      ctx.fillStyle = MARK.brake; tri(lx + 5, ly, true, 4.5);
-      ctx.fillStyle = MARK.throttle; tri(lx + 14 + wb + 12 + 5, ly, false, 4.5);
+      const key = o.sat ? '#e5e7eb' : css('--muted');   // the legend shows direction only
+      mark(lx + 5, ly, 'brake', key, 4.5);
+      mark(lx + 14 + wb + 12 + 5, ly, 'throttle', key, 4.5);
       ctx.fillStyle = o.sat ? '#e5e7eb' : css('--muted');
       ctx.fillText(nb, lx + 14, ly); ctx.fillText(nt, lx + 14 + wb + 12 + 14, ly);
     }

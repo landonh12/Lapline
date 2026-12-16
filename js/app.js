@@ -883,16 +883,16 @@ const App = (() => {
     });
     return out;
   }
-  // markers for the Track card: every compared lap, ringed in its lap color when there's more than one
+  // markers for the Track card: every compared lap, in its lap color (▼ braking, ▲ back on throttle)
   function pedalMarks(pos) {
     if (!S.showPedals) return [];
-    const laps = S.traces.filter(t => t.sel.lap.kind !== 'session'), multi = laps.length > 1, marks = [];
+    const laps = S.traces.filter(t => t.sel.lap.kind !== 'session'), marks = [];
     for (const tr of laps) {
       const p = pos(tr);
       if (!p) continue;
-      const pp = pedalPoints(tr), ring = multi ? tr.sel.color : null;
-      for (const i of pp.brake) marks.push({ x: p.x[i], y: p.y[i], at: tr.xs[i], kind: 'brake', ring });
-      for (const i of pp.throttle) marks.push({ x: p.x[i], y: p.y[i], at: tr.xs[i], kind: 'throttle', ring });
+      const pp = pedalPoints(tr), color = tr.sel.color;
+      for (const i of pp.brake) marks.push({ x: p.x[i], y: p.y[i], at: tr.xs[i], kind: 'brake', color });
+      for (const i of pp.throttle) marks.push({ x: p.x[i], y: p.y[i], at: tr.xs[i], kind: 'throttle', color });
     }
     return marks;
   }

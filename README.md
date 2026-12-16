@@ -46,7 +46,9 @@ so they don't load from a double-clicked `index.html`.
   plus a **theoretical best** built from the best of 12 equal-distance segments.
 - **Channels table** with rate, sample count, % valid, and min/mean/max, so a dead sensor is obvious at a glance.
 - Compare laps **across days and drivers**: open several files from the same track, even a mix of `.drk`, `.xrk` and `.vbo`.
-  Different loggers often put the start/finish line in different places; when both laps have real GPS positions, Lapline re-cuts the compared lap at the reference lap's line (marked ALIGNED) so the traces and time delta line up.
+  Different loggers often put the start/finish line in different places; when both laps have real GPS positions, Lapline re-cuts the compared lap at the reference lap's line (marked ALIGNED) so the traces and time delta line up,
+  wherever on the track the two lines are. A shared lap from before this was added only carries a few seconds either side, so it is
+  instead turned to start at the reference line by joining its end to its own start (marked ALIGNED\*: same lap time, one seam at its own line).
 - Click a session header to view the **whole session** (handy for temps and battery).
 - Imperial/metric toggle, light/dark theme, and **CSV export** of the selected laps.
 - **My sessions** (optional): sign in with Google to save logs to your account, from files or straight from the logger,
@@ -54,8 +56,8 @@ so they don't load from a double-clicked `index.html`.
   start time and outside air temperature (historical weather from [Open-Meteo](https://open-meteo.com)). Runs on Supabase's
   free plan; see [`supabase/SETUP.md`](supabase/SETUP.md).
 - **Shared laps** (optional): share individual laps from the Laps tab, and compare against laps other drivers shared
-  at the same track (*Compare with shared laps* in the sidebar). A shared lap is a compact copy of just that lap
-  (every channel, ~25–100 KB), shown with the driver's chosen name, car, track configuration, date and air temperature.
+  at the same track (*Compare with shared laps* in the sidebar). A shared lap is a compact copy of that lap, plus up to half a lap
+  either side so it can be lined up with loggers that put the start/finish line elsewhere (every channel, ~50–200 KB), shown with the driver's chosen name, car, track configuration, date and air temperature.
 - **Setup** tab: standard channels (Speed, Throttle, Brake, Steering, RPM, Lateral/Longitudinal G, temperatures, …)
   that make laps from different loggers comparable. Lapline picks each one's source channel and scaling (a 0/1 brake
   switch and a 0–100 brake position both become 0–100 %; psi becomes bar); change any of them, and the choice is

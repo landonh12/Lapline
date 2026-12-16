@@ -363,10 +363,10 @@ const App = (() => {
     return { lat0, lon0, kx, ky, ue: ue / ul, un: un / ul, clean: i0 * d.dt <= 0.3 };   // point on the line + direction of travel
   }
 
-  function gateCrossing(file, g, tSec) {
-    // crossing of the gate by this file's GPS track nearest to tSec (within ±40 s), in seconds
+  function gateCrossing(file, g, tSec, win = 40) {
+    // crossing of the gate by this file's GPS track nearest to tSec (within ±win s), in seconds
     const la = file.latCh.data, lo = file.lonCh.data, r = file.latCh.rate;
-    const k0 = Math.max(1, Math.floor((tSec - 40) * r)), k1 = Math.min(la.length - 1, Math.ceil((tSec + 40) * r));
+    const k0 = Math.max(1, Math.floor((tSec - win) * r)), k1 = Math.min(la.length - 1, Math.ceil((tSec + win) * r));
     let best = null, prevS = NaN;
     for (let k = k0 - 1; k <= k1; k++) {
       const e = (lo[k] - g.lon0) * g.kx, n = (la[k] - g.lat0) * g.ky;
@@ -389,18 +389,54 @@ const App = (() => {
     if (off < 5) return null;                                       // same start line already
     const key = refSel.file.fileName + '#' + refSel.lap.idx;
     if (lap._aligned && lap._aligned.key === key) return lap._aligned.lap;
-    const a = gateCrossing(file, g, lap.startMs / 1000), b = gateCrossing(file, g, (lap.startMs + lap.spanMs) / 1000);
+    // the reference line can be anywhere up to half a lap from this logger's line (a long lap: 60 s and more)
+    const win = lap.spanMs / 2000 + 5;
+    const a = gateCrossing(file, g, lap.startMs / 1000, win), b = gateCrossing(file, g, (lap.startMs + lap.spanMs) / 1000, win);
     const syn = a != null && b != null && b - a > lap.spanMs / 2000 && b - a < lap.spanMs / 500
       ? { ...lap, _d: undefined, _stats: undefined, startMs: a * 1000, spanMs: (b - a) * 1000, timeMs: (b - a) * 1000, offsetM: off }
-      : null;
+      : lap.kind === 'lap' ? stitchedLap(file, lap, g, off) : null;
     lap._aligned = { key, lap: syn };
     return syn;
+  }
+
+  // Without data across the reference line before or after the lap (a shared lap that carries only a few seconds either
+  // side of it), turn the lap itself to start there: from the reference line to its own end, then from its own start
+  // back to the reference line. Same lap time; one seam, at its own start/finish line. Returns a lap of a stand-in file
+  // ({ ...lap, file }) holding the rearranged samples.
+  function stitchedLap(file, lap, g, off) {
+    const t0 = lap.startMs / 1000, t1 = t0 + lap.spanMs / 1000;
+    const tg = gateCrossing(file, g, (t0 + t1) / 2, (t1 - t0) / 2);
+    if (tg == null || tg - t0 < 1 || t1 - tg < 1) return null;
+    const channels = file.channels.map(c => {
+      const r = c.rate, at = t => Math.ceil(t * r - 1e-6);
+      const i0 = at(t0), ig = at(tg), i1 = at(t1), data = new Float32Array(Math.max(0, i1 - i0)).fill(NaN);
+      const A = c.data.subarray(Math.min(ig, c.data.length), Math.min(i1, c.data.length));
+      data.set(A);
+      data.set(c.data.subarray(Math.min(i0, c.data.length), Math.min(ig, c.data.length)), i1 - ig);
+      return { ...c, data, count: data.length };
+    });
+    const byName = new Map(channels.map(c => [c.name, c])), pick = c => c && byName.get(c.name);
+    const syn = { ...lap, _d: undefined, _stats: undefined, startMs: 0, offsetM: off, stitched: true, seamMs: (t1 - tg) * 1000 };
+    syn.file = { ...file, channels, byName, durationMs: lap.spanMs, laps: [syn],
+      speedCh: pick(file.speedCh), headingCh: pick(file.headingCh), latCh: pick(file.latCh), lonCh: pick(file.lonCh) };
+    return syn;
+  }
+  // A trace's lap data. A stitched lap reads its own copy of the samples, whichever file's channel it's asked for.
+  function traceData(sel, al) {
+    if (!al?.file) return DRK.lapData(sel.file, al || sel.lap);
+    const d = DRK.lapData(al.file, al), f = al.file;
+    if (!d.stitched) {
+      const inner = d.series;
+      d.series = (ch, circ) => inner(ch ? f.byName.get(ch.name) || null : null, circ);
+      d.stitched = true;
+    }
+    return d;
   }
 
   function buildTraces() {
     S.traces = S.sel.map((s, i) => {
       const al = i > 0 ? alignedLap(S.sel[0], s) : null;
-      return { sel: s, aligned: al, d: DRK.lapData(s.file, al || s.lap) };
+      return { sel: s, aligned: al, d: traceData(s, al) };
     });
     const ref = S.traces[0];
     if (!ref) return;
@@ -572,7 +608,9 @@ const App = (() => {
   function renderLegend(el) {
     el.innerHTML = S.sel.map((s, i) => {
       const al = S.traces[i]?.aligned;
-      const tag = al ? `<span class="tag" title="This logger's start/finish line is ${Math.round(al.offsetM)} m from the reference lap's, so this lap is re-cut at the reference line for comparison (${lapTime(Math.round(al.timeMs))} between those crossings).">ALIGNED</span>` : '';
+      const tag = !al ? '' : al.stitched
+        ? `<span class="tag" title="This logger's start/finish line is ${Math.round(al.offsetM)} m from the reference lap's. The copy of this lap doesn't reach the reference line before or after the lap, so it's shown from the reference line to its own end, joined to its own start up to the reference line. Same lap time, with a seam at ${lapTime(Math.round(al.seamMs))} where its own line is. Laps shared from now on carry enough of the laps either side to avoid the seam.">ALIGNED*</span>`
+        : `<span class="tag" title="This logger's start/finish line is ${Math.round(al.offsetM)} m from the reference lap's, so this lap is re-cut at the reference line for comparison (${lapTime(Math.round(al.timeMs))} between those crossings).">ALIGNED</span>`;
       return `<span class="item"><span class="dot" style="background:${s.color}"></span>${esc(lapName(s))} <span class="muted mono">${lapTime(s.lap.timeMs)}</span>${i === 0 && S.sel.length > 1 ? '<span class="tag ref">REF</span>' : ''}${tag}</span>`;
     }).join('');
   }
@@ -832,7 +870,7 @@ const App = (() => {
   // a trace's GPS positions as { x: lon, y: lat }, NaN where the logger had no real fix, so dropouts show as gaps
   // rather than chords across corners
   function gpsOf(tr) {
-    const f = tr.sel.file;
+    const f = tr.aligned?.file || tr.sel.file;
     if (!f.latCh) return null;
     if (tr.d.gps) return tr.d.gps;
     const x = Float32Array.from(tr.d.series(f.lonCh)), y = Float32Array.from(tr.d.series(f.latCh));
@@ -1754,6 +1792,12 @@ const App = (() => {
     }).catch(e => { f.cloudLaps = undefined; toast('Shared laps: ' + e.message); });
   }
   const isShared = (f, l) => !!f.cloudLaps?.get(lapKey(f, l))?.shared;
+  // The copy of a lap that gets shared: the lap plus up to half a lap of the driving either side (within its session),
+  // so it can be re-cut at the start/finish line of whoever compares against it, wherever their logger puts it.
+  function shareCopy(f, l) {
+    const w = f.sessions.find(s => s.no === l.session)?.whole;
+    return LapFile.encode(f, l, l.spanMs / 2 + 5000, w ? [w.startMs, w.startMs + w.spanMs] : undefined);
+  }
 
   async function toggleShare(f, l) {
     const row = f.cloudLaps?.get(lapKey(f, l));
@@ -1767,7 +1811,7 @@ const App = (() => {
         if (myName === undefined) myName = await Cloud.profile();
         if (!myName) { pendingShare = { f, l }; openShareDialog(); return; }
         row.busy = true; renderSidebar(); if (S.tab === 'laps') renderLaps();
-        const path = await Cloud.shareLap(row.id, LapFile.encode(f, l));
+        const path = await Cloud.shareLap(row.id, shareCopy(f, l));
         Object.assign(row, { shared: true, data_path: path });
         toast(`Shared S${l.session} L${l.lapNo} (${lapTime(l.timeMs)}) as ${myName}`, 'info');
       }

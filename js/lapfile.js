@@ -1,8 +1,8 @@
 'use strict';
 /*
  * One lap as a small standalone file, for sharing laps between drivers. Every channel's samples are kept, at its own
- * rate, from a few seconds before the lap to a few seconds after it (so a lap from another logger can still be re-cut
- * at a different start line), quantised to a little finer than they are displayed, and delta-coded so they gzip well.
+ * rate, from some time before the lap to some time after it (so a lap from another logger can still be re-cut at a
+ * different start line; the app sends up to half a lap either side), quantised to a little finer than they are displayed, and delta-coded so they gzip well.
  * The copy starts on a sample of the slowest channel, where the samples of channels at multiples of its rate line up.
  *
  * Layout: "LAPL", u32 header length, JSON header, zero padding to a multiple of 4, then per channel n Int32 values
@@ -22,10 +22,12 @@ const LapFile = (() => {
     return a + (b - a) * (f - k);
   }
 
-  function encode(file, lap) {
+  // padMs of driving either side of the lap goes along too (from the laps before and after it), kept within [lo, hi]
+  // ms (its session), so the copy can be re-cut at another logger's start/finish line.
+  function encode(file, lap, padMs = PAD_MS, [lo, hi] = [0, file.durationMs]) {
     const rmin = Math.min(...file.channels.filter(c => c.valid).map(c => c.rate));
-    const t0 = Math.max(0, Math.floor((lap.startMs - PAD_MS) / 1000 * rmin) / rmin * 1000);
-    const t1 = Math.min(file.durationMs, lap.startMs + lap.spanMs + PAD_MS);
+    const t0 = Math.max(0, Math.floor(Math.max(lo, lap.startMs - padMs) / 1000 * rmin) / rmin * 1000);
+    const t1 = Math.min(file.durationMs, hi, lap.startMs + lap.spanMs + padMs);
     const heads = [], bodies = [];
     for (const c of file.channels) {
       if (!c.valid) continue;

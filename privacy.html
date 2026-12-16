@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Privacy · Lapline</title>
+  <link rel="stylesheet" href="css/app.css">
+  <script>
+    try { const t = JSON.parse(localStorage.getItem('lapline.theme')); if (t) document.documentElement.dataset.theme = t;
+      else if (matchMedia('(prefers-color-scheme: light)').matches) document.documentElement.dataset.theme = 'light'; } catch (e) {}
+  </script>
+  <style>
+    html, body { height: auto; overflow: auto; }
+    .doc { max-width: 720px; margin: 0 auto; padding: 32px 20px 60px; line-height: 1.6; font-size: 15px; }
+    .doc h1 { font-size: 24px; margin: 0 0 4px; }
+    .doc h2 { font-size: 17px; margin: 28px 0 6px; }
+    .doc a { color: var(--accent); }
+    .doc ul { padding-left: 22px; }
+  </style>
+</head>
+<body>
+  <main class="doc">
+    <p><a href="./">← Back to Lapline</a></p>
+    <h1>Privacy</h1>
+    <p class="muted">Last updated December 15, 2026</p>
+
+    <p>Lapline is a free, open-source viewer for motorsport data logs. It runs in your browser. This page explains what
+      leaves your computer and when.</p>
+
+    <h2>Without signing in</h2>
+    <p>Log files you open are read in your browser and never uploaded. Lapline keeps a few preferences in your browser's
+      local storage (theme, units, track names you've entered). There are no ads, analytics or tracking cookies.</p>
+
+    <h2>When you sign in with Google</h2>
+    <p>Signing in is optional and only needed for <em>My sessions</em>. Lapline receives your Google account's email
+      address, name and profile picture from Google, and uses them only to identify your account. It doesn't access your
+      Google Drive, Gmail, contacts or anything else.</p>
+
+    <h2>What My sessions stores</h2>
+    <ul>
+      <li>The log files you choose to save. Each file's companion GPS file is saved alongside it.</li>
+      <li>Details about each session: start time, track and configuration, the car you enter (year, make, model), the
+        approximate location of the track, outside air temperature, and lap times.</li>
+    </ul>
+    <p>This data is stored with <a href="https://supabase.com" target="_blank" rel="noopener">Supabase</a>, which hosts
+      Lapline's database and file storage. Database rules let only your account read your files and sessions.</p>
+
+    <h2>Weather lookups</h2>
+    <p>To find the outside air temperature, Lapline sends the track's approximate location (rounded to about 10 m) and the session's
+      date to <a href="https://open-meteo.com" target="_blank" rel="noopener">Open-Meteo</a>. Nothing that identifies you
+      is sent.</p>
+
+    <h2>Sharing</h2>
+    <p>A future version will let you mark individual laps as shared, so other signed-in drivers can compare against them.
+      Sharing will always be something you turn on per lap. A shared lap shows its lap data, track, car, date and air
+      temperature, but not your email or your other laps and files.</p>
+
+    <h2>Deleting your data</h2>
+    <p>Delete any saved file from <em>My sessions</em>; its sessions and laps are removed with it. To delete your account
+      entirely, open an issue on <a href="https://github.com/landonh12/Lapline/issues" target="_blank" rel="noopener">GitHub</a>
+      or contact the email address shown on Google's sign-in screen.</p>
+
+    <h2>Changes</h2>
+    <p>Changes to this page are recorded in Lapline's
+      <a href="https://github.com/landonh12/Lapline/commits/main/privacy.html" target="_blank" rel="noopener">source history</a>.</p>
+  </main>
+</body>
+</html>

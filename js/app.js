@@ -54,7 +54,7 @@ const App = (() => {
 
   /* ---------- loading ---------- */
   const baseName = n => n.replace(/\.[^.]+$/, '').toLowerCase();
-  const pendingGpk = new Map();   // .gpk opened before its .drk, keyed by base name
+  const pendingGpk = new Map();   // .gpk opened before its .drk, keyed by base name: { gpk, buf, name }
 
   async function openFiles(list) {
     // logs first, so a .gpk dropped together with its .drk finds it
@@ -93,10 +93,13 @@ const App = (() => {
   function loadGpk(buf, name) {
     const gpk = DRK.parseGpk(buf);
     const file = S.files.find(f => f.format === 'drk' && baseName(f.fileName) === baseName(name));
-    if (!file) { pendingGpk.set(baseName(name), gpk); toast(`${name}: GPS track loaded; open the matching .drk to use it`, 'info'); return; }
+    if (!file) { pendingGpk.set(baseName(name), { gpk, buf, name }); toast(`${name}: GPS track loaded; open the matching .drk to use it`, 'info'); return; }
     DRK.attachGps(file, gpk);
+    file.src = [file.src[0], { name, buf }];
+    file.sha = null;
     rememberTrack(file);
     renderAll();
+    markSaved();
   }
 
   async function loadBuffer(buf, name) {
@@ -109,9 +112,11 @@ const App = (() => {
       : head[0] === 0x50 && head[1] === 0x4b ? await RCZ.parse(buf, name) : DRK.parse(buf, name);
     const named = !!file.meta.track;
     if (!named) file.meta.track = guessTrack(file);
-    if (S.files.some(f => f.fileName === name && f.durationMs === file.durationMs)) { toast(`${name} is already open`); return; }
+    const open = S.files.find(f => f.fileName === name && f.durationMs === file.durationMs);
+    if (open) { toast(`${name} is already open`); return open; }
+    file.src = [{ name, buf }];   // the original bytes, for saving to My sessions
     const gpk = pendingGpk.get(baseName(name));
-    if (gpk && file.format === 'drk') { DRK.attachGps(file, gpk); pendingGpk.delete(baseName(name)); }
+    if (gpk && file.format === 'drk') { DRK.attachGps(file, gpk.gpk); file.src.push({ name: gpk.name, buf: gpk.buf }); pendingGpk.delete(baseName(name)); }
     if (named) rememberTrack(file);
     S.files.push(file);
     if (file.truncated) toast(`${name}: file looks truncated, some data is missing`);
@@ -123,6 +128,8 @@ const App = (() => {
     S.view = null;
     if (!S.panes) S.panes = defaultPanes(file);
     renderAll();
+    markSaved();
+    return file;
   }
 
   /* ---------- sample logs (samples/ folder; open one with the start screen, the sidebar or ?sample=<id>) ---------- */
@@ -352,8 +359,12 @@ const App = (() => {
         <div class="sub">${esc(f.meta.vehicle)}${f.meta.driver ? ' · ' + esc(f.meta.driver) : ''}</div>
         <div class="sub">${esc(date)}${f.best ? ` · best <b class="mono">${lapTime(f.best.timeMs)}</b>` : ''}</div>
         ${f.latCh || f.format !== 'drk' ? '' : '<div class="sub" title="Open the .gpk with the same name from RaceStudio2\'s DATA folder for real GPS positions">No GPS track · add its .gpk</div>'}
+        ${Cloud.user && f.cloudId ? '<div class="sub saved">Saved in My sessions</div>' : ''}
+        ${Cloud.user && f.src && !f.cloudId ? `<button class="icon-btn cloud-save" title="Save to My sessions">${CLOUD_ICON}</button>` : ''}
         <button class="icon-btn close" title="Close file">×</button></div>`;
       card.querySelector('.close').onclick = e => { e.stopPropagation(); closeFile(fi); };
+      const save = card.querySelector('.cloud-save');
+      if (save) save.onclick = e => { e.stopPropagation(); openSaveForm({ file: f }); };
       const head = card.querySelector('.file-head');
       const toggle = () => { f.collapsed = !f.collapsed; renderSidebar(); };
       head.onclick = toggle;
@@ -1206,8 +1217,9 @@ const App = (() => {
       usb.buf = buf; usb.name = name;
       await loadBuffer(buf, name);
       usbProgress(null);
-      usbStatus(`Downloaded ${(buf.byteLength / 1048576).toFixed(1)} MB and opened it. You can save the raw .dat to keep it.`);
+      usbStatus(`Downloaded ${(buf.byteLength / 1048576).toFixed(1)} MB and opened it. You can save the raw .dat to keep it${Cloud.user ? ', or save it to My sessions' : ''}.`);
       $('#usbSave').hidden = false; $('#usbGo').hidden = false;
+      renderCloudBtn();
     } catch (e) {
       console.error(e); usbProgress(null); usbStatus('Download failed: ' + e.message); $('#usbGo').hidden = false;
       usbDiag([...(usb.solo.diag || []), `download: ${e.name}: ${e.message}`]);
@@ -1226,10 +1238,252 @@ const App = (() => {
 
   async function closeLogger() {
     $('#usbModal').hidden = true;
+    $('#usbCloud').hidden = true;
     const u = usb;
     usb = null;
     await stopPeeking(u);
     if (u?.solo) await u.solo.finish();
+  }
+
+  /* ---------- My sessions: optional cloud storage (js/cloud.js) ---------- */
+  const CLOUD_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M7 18h10a4 4 0 0 0 .6-7.96A6 6 0 0 0 6.1 9.2 4.5 4.5 0 0 0 7 18Zm5-8v6m-2.5-2.5L12 16l2.5-2.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  let cloudFiles = null;   // the signed-in user's saved files (Cloud.listFiles rows), newest first
+  let saveTarget = null;   // { file } to save an open file, or { row } to edit a saved one
+
+  function renderCloudBtn() {
+    const b = $('#cloudBtn');
+    b.hidden = !Cloud.enabled;
+    b.innerHTML = `${CLOUD_ICON}<span class="lbl">${Cloud.user ? 'My sessions' : 'Sign in'}</span>`;
+    b.title = Cloud.user ? 'My sessions: your saved logs' : 'Sign in with Google to save sessions to your account';
+    $('#usbCloud').hidden = !(Cloud.user && usb?.buf);
+  }
+
+  async function refreshCloud() {
+    cloudFiles = Cloud.user ? await Cloud.listFiles().catch(e => { toast('My sessions: ' + e.message); return null; }) : null;
+    await markSaved();
+    if (!$('#cloudModal').hidden) renderCloudList();
+  }
+
+  // Which open files are already saved: same bytes as a saved file.
+  async function markSaved() {
+    if (!Cloud.user) return;
+    let changed = false;
+    for (const f of S.files) {
+      if (!f.src) continue;
+      // a file opened from My sessions already has its hash (its stored .gpk is slimmed, so it would hash differently)
+      if (!f.sha) { const h = await Cloud.sha256(f.src.map(p => p.buf)); f.sha = f.sha || h; }
+      const id = cloudFiles?.find(r => r.sha256 === f.sha)?.id || null;
+      if (id !== (f.cloudId || null)) { f.cloudId = id; changed = true; }
+    }
+    if (changed) renderSidebar();
+  }
+
+  async function cloudButton() {
+    if (Cloud.user) { openCloudList(); return; }
+    try { await Cloud.signIn(); }   // leaves for Google and comes back signed in
+    catch (e) { toast('Sign in: ' + e.message); }
+  }
+
+  // When a session started: its own GPS date (.dat), the .gpk's GPS time (.drk), else the file's date.
+  function sessionStart(f, s) {
+    if (s.date) return s.date;
+    const t = s.whole.startMs, fx = f.fixes;
+    if (fx?.utc) {
+      let k = fx.t.findIndex(x => x >= t);
+      if (k < 0) k = fx.t.length - 1;
+      return new Date(fx.utc[k] + t - fx.t[k]);
+    }
+    if (!f.date) return null;
+    // a .drk without its .gpk joins sessions back to back, so only the file's start is known
+    return f.format === 'drk' ? f.date : new Date(f.date.getTime() + t);
+  }
+  function posAt(f, ms) {
+    if (!f.latCh) return null;
+    const la = f.latCh.data, lo = f.lonCh.data;
+    for (let k = Math.max(0, Math.floor(ms / 1000 * f.latCh.rate)); k < la.length; k++) if (!isNaN(la[k]) && !isNaN(lo[k])) return [la[k], lo[k]];
+    return null;
+  }
+  // The logger's vehicle name ("BMW 330Ci") split into make and model; the year from the last car saved like it.
+  function guessCar(f) {
+    const last = store.get('car', null), m = (f.meta.vehicle || '').trim().match(/^(?:(\d{4})\s+)?(\S+)\s*(.*)$/);
+    if (!m) return last || {};
+    const car = { year: m[1] || '', make: m[2], model: m[3] };
+    if (!car.year && last && last.make === car.make && last.model === car.model) car.year = last.year;
+    return car;
+  }
+
+  function fillList(id, values) {
+    $('#' + id).innerHTML = [...new Set(values.filter(Boolean))].sort().map(v => `<option value="${esc(v)}">`).join('');
+  }
+  function openSaveForm(target) {
+    saveTarget = target;
+    const all = (cloudFiles || []).flatMap(r => r.sessions);
+    fillList('dlTracks', [...all.map(s => s.track), ...S.files.map(f => f.meta.track)]);
+    fillList('dlMakes', all.map(s => s.car_make));
+    fillList('dlModels', all.map(s => s.car_model));
+    let v;
+    if (target.row) {
+      const s = target.row.sessions[0] || {};
+      v = { track: s.track, config: s.track_config, year: s.car_year, make: s.car_make, model: s.car_model };
+      $('#saveTitle').textContent = 'Edit saved file';
+      $('#saveSummary').textContent = `${target.row.name} · ${target.row.sessions.length} session${target.row.sessions.length === 1 ? '' : 's'}. Changes apply to all of them.`;
+    } else {
+      const f = target.file, car = guessCar(f);
+      const same = all.find(s => s.track === f.meta.track);
+      v = { track: f.meta.track, config: same?.track_config, ...car };
+      const laps = f.laps.filter(l => l.kind === 'lap').length;
+      $('#saveTitle').textContent = 'Save to My sessions';
+      $('#saveSummary').textContent = `${f.fileName}: ${f.sessions.length} session${f.sessions.length === 1 ? '' : 's'}, ${laps} timed lap${laps === 1 ? '' : 's'}.` +
+        (f.format === 'drk' && !f.fixes ? ' Open its .gpk first to save GPS positions too.' : '');
+    }
+    $('#fTrack').value = v.track || ''; $('#fConfig').value = v.config || '';
+    $('#fYear').value = v.year || ''; $('#fMake').value = v.make || ''; $('#fModel').value = v.model || '';
+    updateConfigList();
+    $('#saveStatus').textContent = '';
+    $('#saveGo').disabled = false;
+    $('#saveModal').hidden = false;
+    $(v.track ? (v.year ? '#fConfig' : '#fYear') : '#fTrack').focus();
+  }
+  function updateConfigList() {
+    const t = $('#fTrack').value.trim();
+    fillList('dlConfigs', (cloudFiles || []).flatMap(r => r.sessions).filter(s => s.track === t).map(s => s.track_config));
+  }
+
+  async function saveToCloud() {
+    const year = $('#fYear').value.trim();
+    if (year && !/^(19|20)\d\d$/.test(year)) { $('#saveStatus').textContent = 'Year should look like 2004.'; return; }
+    const meta = {
+      track: $('#fTrack').value.trim() || null, track_config: $('#fConfig').value.trim() || null,
+      car_year: year ? +year : null, car_make: $('#fMake').value.trim() || null, car_model: $('#fModel').value.trim() || null,
+    };
+    store.set('car', { year, make: meta.car_make || '', model: meta.car_model || '' });
+    const status = t => ($('#saveStatus').textContent = t);
+    $('#saveGo').disabled = true;
+    try {
+      if (saveTarget.row) {
+        status('Saving…');
+        await Cloud.updateSessions(saveTarget.row.id, meta);
+        $('#saveModal').hidden = true;
+        await refreshCloud();
+        return;
+      }
+      const f = saveTarget.file;
+      if (meta.track && meta.track !== f.meta.track) { f.meta.track = meta.track; rememberTrack(f); renderSidebar(); }
+      status('Looking up the outside air temperature…');
+      const sessions = await Promise.all(f.sessions.map(async s => {
+        const start = sessionStart(f, s), pos = posAt(f, s.whole.startMs);
+        const mid = start && new Date(start.getTime() + s.whole.spanMs / 2);
+        const at = l => (start ? new Date(start.getTime() + l.startMs - s.whole.startMs).toISOString() : null);
+        return {
+          session_no: s.no, started_at: start ? start.toISOString() : null, ...meta,
+          lat: pos ? +pos[0].toFixed(4) : null, lon: pos ? +pos[1].toFixed(4) : null,
+          air_temp_c: pos && mid ? await Cloud.airTemp(pos[0], pos[1], mid) : null,
+          lap_count: s.laps.filter(l => l.kind === 'lap').length, best_lap_ms: s.best ? Math.round(s.best.timeMs) : null,
+          laps: s.laps.map((l, i) => ({ lap_index: i, lap_no: l.lapNo, kind: l.kind, lap_ms: Math.round(l.timeMs ?? l.spanMs), started_at: at(l) })),
+        };
+      }));
+      const parts = f.src.map(p => /\.gpk$/i.test(p.name) ? { ...p, store: DRK.slimGpk(p.buf) } : p);
+      const r = await Cloud.saveFile({ name: f.fileName, format: f.format, parts, sessions }, status);
+      f.cloudId = r.id;
+      $('#saveModal').hidden = true;
+      toast(r.existed ? `${f.fileName} was already in My sessions` : `Saved ${f.fileName} to My sessions`, 'info');
+      await refreshCloud();
+      renderSidebar(); renderCloudBtn();
+    } catch (e) {
+      console.error(e);
+      status('Couldn\'t save: ' + e.message);
+    } finally {
+      $('#saveGo').disabled = false;
+    }
+  }
+
+  function openCloudList() {
+    $('#cloudWho').textContent = Cloud.user?.email || '';
+    $('#cloudModal').hidden = false;
+    renderCloudList();
+    refreshCloud();
+  }
+  function renderCloudList() {
+    const el = $('#cloudList');
+    if (!cloudFiles) { el.innerHTML = '<p class="muted small">Loading…</p>'; return; }
+    if (!cloudFiles.length) {
+      el.innerHTML = '<p class="muted small">Nothing saved yet. Open a log (or download one from the logger) and press the cloud button on its card in the sidebar.</p>';
+      return;
+    }
+    const temp = c => c == null ? '' : S.units === 'imperial' ? `${Math.round(c * 9 / 5 + 32)}°F` : `${Math.round(c)}°C`;
+    const when = d => d ? new Date(d).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }) : 'Unknown date';
+    el.innerHTML = cloudFiles.map((r, fi) => {
+      const ss = r.sessions.slice().sort((a, b) => a.session_no - b.session_no);
+      const car = s => [s.car_year, s.car_make, s.car_model].filter(Boolean).join(' ');
+      return `<div class="cf"><div class="cf-h"><span class="cf-name" title="${esc(r.name)}">${esc(r.name)}</span>
+          <span class="muted small">${(r.bytes / 1048576).toFixed(1)} MB</span>
+          <button class="link-btn" data-edit="${fi}">Edit</button><button class="link-btn danger" data-del="${fi}">Delete</button></div>
+        ${ss.map(s => `<button class="cs-row" data-open="${fi}" data-s="${s.session_no}" title="Open this session">
+          <span>${esc(when(s.started_at))}</span>
+          <span>${esc(s.track || 'Unknown track')}${s.track_config ? ` <span class="muted">· ${esc(s.track_config)}</span>` : ''}</span>
+          <span class="muted">${esc(car(s))}</span>
+          <span class="mono">${s.lap_count} lap${s.lap_count === 1 ? '' : 's'}${s.best_lap_ms ? ' · ' + lapTime(s.best_lap_ms) : ''}</span>
+          <span class="muted">${temp(s.air_temp_c)}</span></button>`).join('')}</div>`;
+    }).join('');
+    el.querySelectorAll('[data-open]').forEach(b => b.onclick = () => openFromCloud(cloudFiles[+b.dataset.open], +b.dataset.s));
+    el.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => openSaveForm({ row: cloudFiles[+b.dataset.edit] }));
+    el.querySelectorAll('[data-del]').forEach(b => b.onclick = () => deleteFromCloud(cloudFiles[+b.dataset.del]));
+  }
+
+  async function openFromCloud(row, sessionNo) {
+    const status = t => ($('#cloudStatus').textContent = t);
+    try {
+      let f = S.files.find(x => x.cloudId === row.id || x.sha === row.sha256);
+      if (!f) {
+        const parts = await Cloud.openFile(row, status);
+        for (const p of parts) f = (await loadBuffer(p.buf, p.name)) || f;   // the log, then its .gpk
+        if (!f) throw new Error('the file could not be opened');
+        f.cloudId = row.id; f.sha = row.sha256;
+      }
+      const s = f.sessions.find(x => x.no === sessionNo) || f.sessions[0];
+      if (s) toggleLap(f, s.best || s.laps[0], false);
+      status('');
+      $('#cloudModal').hidden = true;
+      S.tab = 'analysis';
+      renderAll();
+    } catch (e) {
+      console.error(e);
+      status(`Couldn't open ${row.name}: ${e.message}`);
+    }
+  }
+
+  async function deleteFromCloud(row) {
+    const n = row.sessions.length;
+    if (!confirm(`Delete ${row.name} and its ${n} session${n === 1 ? '' : 's'} from My sessions? This can't be undone. Files open in Lapline stay open.`)) return;
+    try {
+      await Cloud.deleteFile(row);
+      S.files.forEach(f => { if (f.cloudId === row.id) f.cloudId = null; });
+      await refreshCloud();
+      renderSidebar();
+    } catch (e) {
+      $('#cloudStatus').textContent = `Couldn't delete ${row.name}: ${e.message}`;
+    }
+  }
+
+  function initCloud() {
+    if (!Cloud.enabled) return;
+    renderCloudBtn();
+    $('#cloudBtn').onclick = cloudButton;
+    $('#signOutBtn').onclick = async () => { $('#cloudModal').hidden = true; await Cloud.signOut(); };
+    $('#cloudClose').onclick = () => { $('#cloudModal').hidden = true; };
+    $('#saveClose').onclick = () => { $('#saveModal').hidden = true; };
+    $('#saveGo').onclick = saveToCloud;
+    $('#fTrack').oninput = updateConfigList;
+    $('#saveModal').onkeydown = e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') saveToCloud(); };
+    $('#usbCloud').onclick = () => {
+      const f = S.files.find(x => x.fileName === usb?.name);
+      if (f) openSaveForm({ file: f });
+    };
+    for (const id of ['cloudModal', 'saveModal']) $('#' + id).onclick = e => { if (e.target.id === id) e.target.hidden = true; };
+    window.addEventListener('keydown', e => { if (e.key === 'Escape') { $('#cloudModal').hidden = true; $('#saveModal').hidden = true; } });
+    Cloud.onUser(() => { renderCloudBtn(); renderSidebar(); refreshCloud(); });
+    Cloud.init().then(() => { renderCloudBtn(); if (Cloud.user) { renderSidebar(); refreshCloud(); } })
+      .catch(e => { $('#cloudBtn').hidden = true; console.warn('My sessions unavailable:', e.message); });
   }
 
   /* ---------- misc ---------- */
@@ -1344,6 +1598,7 @@ const App = (() => {
       renderTrackSat(); schedule();
     });
     initTopSplit();
+    initCloud();
     // redraw whenever any canvas container changes size, not just the main column
     const ro = new ResizeObserver(schedule);
     ro.observe($('.main'));

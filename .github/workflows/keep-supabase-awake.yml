@@ -1,0 +1,19 @@
+# Supabase pauses free projects after a week without activity. Touch the database every 3 days so
+# "My sessions" stays up. Does nothing until js/cloud-config.js names a project.
+name: Keep Supabase awake
+on:
+  schedule:
+    - cron: '23 9 */3 * *'
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Query the database
+        run: |
+          url=$(sed -n "s/^ *url: *'\([^']*\)'.*/\1/p" js/cloud-config.js)
+          key=$(sed -n "s/^ *key: *'\([^']*\)'.*/\1/p" js/cloud-config.js)
+          if [ -z "$url" ] || [ -z "$key" ]; then echo "Cloud storage isn't configured; nothing to do."; exit 0; fi
+          curl -fsS -X POST "$url/rest/v1/rpc/ping" -H "apikey: $key" -H "Content-Type: application/json" -d '{}'
+          echo "Pinged $url"

@@ -287,3 +287,34 @@ table.data tr.sel td:first-child { box-shadow: inset 3px 0 0 var(--accent); }
   border-radius: 2px; background: var(--line); transition: background .12s, width .12s, margin-left .12s; }
 .row-split:hover::after, .row-split:focus-visible::after, .row-split.dragging::after { background: var(--accent); width: 72px; margin-left: -36px; }
 body.row-resizing { cursor: row-resize; user-select: none; }
+
+/* My sessions */
+.modal-card.wide { width: min(760px, 100%); }
+.cloud-acct { display: flex; align-items: center; gap: 10px; font-weight: 400; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+.form-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
+.form-grid label.wide { grid-column: 1 / -1; }
+.form-grid input { font: inherit; font-size: 14px; color: var(--text); background: var(--panel-2); border: 1px solid var(--line);
+  border-radius: 7px; padding: 7px 9px; }
+.form-grid input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.cloud-list { overflow-y: auto; min-height: 0; display: flex; flex-direction: column; gap: 12px; }
+.cf { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.cf-h { display: flex; align-items: center; gap: 10px; padding: 7px 10px; background: var(--panel-2); font-size: 12px; }
+.cf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.cs-row { display: grid; grid-template-columns: 1.4fr 1.3fr 1fr auto 44px; gap: 10px; align-items: center; width: 100%;
+  padding: 7px 10px; border: 0; border-top: 1px solid var(--line); background: none; color: inherit; font: inherit;
+  font-size: 13px; text-align: left; cursor: pointer; }
+.cs-row:hover { background: var(--panel-2); }
+.cs-row > span:last-child { text-align: right; }
+.link-btn.danger { color: var(--bad); }
+.file-head .cloud-save { position: absolute; right: 26px; top: 2px; display: grid; place-items: center; }
+.file-head .sub.saved { color: var(--accent); }
+@media (max-width: 640px) {
+  .form-grid { grid-template-columns: 1fr; }
+  .cs-row { grid-template-columns: 1fr auto; }
+  .cs-row > span:nth-child(3), .cs-row > span:nth-child(5) { display: none; }
+}
+.file-head:has(.cloud-save) { padding-right: 54px; }
+#cloudBtn { display: inline-flex; align-items: center; gap: 6px; }
+#cloudBtn[hidden] { display: none; }
+@media (max-width: 1200px) { #cloudBtn .lbl { display: none; } }

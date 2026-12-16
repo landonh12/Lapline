@@ -311,7 +311,9 @@ const DRK = (() => {
       alt.push(h0 + dv.getFloat64(o + 0x20, true));
     }
     if (t.length < 2) throw new Error('No GPS positions were found in this .gpk file.');
-    return { t: retime(t, gps), lat, lon, alt };
+    // utc: when each fix was taken (GPS time is 18 leap seconds ahead of UTC), to date the sessions of a .drk
+    const epoch = Date.UTC(1980, 0, 6) - 18000;
+    return { t: retime(t, gps), lat, lon, alt, utc: gps.map(g => epoch + g) };
   }
 
   // The stored time is when the logger received each fix, and up to ~40 % of fixes arrive late, in bursts or in
@@ -339,6 +341,14 @@ const DRK = (() => {
       s = e;
     }
     return out;
+  }
+
+  // A copy of a .gpk for storage: each PSOL record keeps what Lapline reads (time, fix, position, height, accuracy,
+  // velocity: bytes 0x00-0x3F) and zeroes the rest, mostly uninitialised memory that doesn't compress. ~40 % of the gzip size.
+  function slimGpk(buffer) {
+    const u8 = new Uint8Array(buffer.slice(0));
+    for (let o = 0x60; o + 0x90 <= u8.length && u8[o] === 0x50 && u8[o + 1] === 0x53; o += 0x90) u8.fill(0, o + 0x40, o + 0x90);
+    return u8.buffer;
   }
 
   // Give a .drk real GPS positions from its .gpk; maps then use them instead of dead reckoning.
@@ -461,5 +471,5 @@ const DRK = (() => {
     return bytes;
   }
 
-  return { parse, lapData, resample, parseGpk, attachGps, converter, unitFor, alignCrossings, PRETTY, aimCsv };
+  return { parse, lapData, resample, parseGpk, attachGps, slimGpk, converter, unitFor, alignCrossings, PRETTY, aimCsv };
 })();

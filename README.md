@@ -3,12 +3,12 @@
 A fast, modern viewer for lap-timing logs: AiM RaceStudio2 `.drk` and raw `.dat` logger downloads (Solo, Solo DL, ...),
 RaceStudio3 `.xrk` (MXS, Solo 2 DL, ...), Racelogic `.vbo` files from VBOX loggers and apps that export the format
 (RaceChrono, Harry's LapTimer, TrackAddict, ...), and RaceChrono `.rcz` session exports.
-It runs entirely in your browser: no install, no server, and your data never leaves your machine.
+It runs entirely in your browser: no install, no server, and your data never leaves your machine unless you sign in and save it to *My sessions*.
 
 ## Run it
 
 **Online:** https://landonh12.github.io/Lapline/ works on any computer (Windows, Mac, Linux) in Chrome, Edge, Safari or Firefox.
-Files are still read locally in the browser and never uploaded.
+Files are still read locally in the browser, and only uploaded when you save them to *My sessions*.
 
 **Offline:** double-click `index.html` in a copy of this repo.
 
@@ -49,6 +49,10 @@ so they don't load from a double-clicked `index.html`.
   Different loggers often put the start/finish line in different places; when both laps have real GPS positions, Lapline re-cuts the compared lap at the reference lap's line (marked ALIGNED) so the traces and time delta line up.
 - Click a session header to view the **whole session** (handy for temps and battery).
 - Imperial/metric toggle, light/dark theme, and **CSV export** of the selected laps.
+- **My sessions** (optional): sign in with Google to save logs to your account, from files or straight from the logger,
+  and open them again from any computer. Each session is saved with its track and configuration, car (year, make, model),
+  start time and outside air temperature (historical weather from [Open-Meteo](https://open-meteo.com)). Runs on Supabase's
+  free plan; see [`supabase/SETUP.md`](supabase/SETUP.md). Sharing laps with other drivers is planned: the database already supports it.
 - **RaceRender export**: in the Laps tab, *Export for RaceRender (AiM CSV)* writes each selected lap (or whole session) of a `.drk`
   or a logger download (`.dat`) as a RaceStudio2-format CSV ("AIM CSV File", 10 Hz, every logger channel plus
   `GPS_Latitude`/`GPS_Longitude`/`GPS_Elevation`), so RaceRender's AiM import reads it directly. No RaceStudio2 needed.

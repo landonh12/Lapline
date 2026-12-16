@@ -6,7 +6,7 @@
  */
 const VBO = (() => {
   // Columns that are read into the GPS channels (or are housekeeping) rather than shown as-is.
-  const SKIP = /^(sats|time|lat|long|velocity|heading|height|avi.*|solution_?type)$/i;
+  const SKIP = /^(sats|satellites|time|lat|latitude|long|lng|lon|longitude|velocity|heading|height|avi.*|solution_?type)$/i;
   const DAY = 86400000;
 
   // Unit/decimals for columns the [channel units] section doesn't cover, guessed from the column name.
@@ -20,6 +20,7 @@ const VBO = (() => {
     if (/kmh|km\/h|speed|vel/.test(n)) return ['km/h', 1];
     if (/volt|batt/.test(n)) return ['V', 2];
     if (/gear/.test(n)) return ['gear', 0];
+    if (/gyro|rotation|rate$/.test(n)) return ['deg/s', 1];
     if (/steer|yaw|angle|pitch|roll/.test(n)) return ['deg', 1];
     return ['', 2];
   }
@@ -68,9 +69,10 @@ const VBO = (() => {
     if (dataStart < 0 || !sec['column names']) throw new Error('This is not a Racelogic .vbo file.');
 
     const cols = sec['column names'].join(' ').split(/[\s,]+/).filter(Boolean);
-    const ci = name => cols.findIndex(c => c.toLowerCase() === name);
-    const iT = ci('time'), iLat = ci('lat'), iLon = ci('long'), iV = ci('velocity'),
-      iH = ci('heading'), iAlt = ci('height'), iSat = ci('sats');
+    // Writers name the GPS columns differently: VBOX "long", RaceBox "lng", others "lon" or "longitude".
+    const ci = (...names) => cols.findIndex(c => names.includes(c.toLowerCase()));
+    const iT = ci('time'), iLat = ci('lat', 'latitude'), iLon = ci('long', 'lng', 'lon', 'longitude'), iV = ci('velocity'),
+      iH = ci('heading'), iAlt = ci('height'), iSat = ci('sats', 'satellites');
     if (iT < 0) throw new Error('This .vbo has no time column.');
 
     // [channel units] lists one unit per column for some writers, or only for the extra (non-GPS) columns for others.
@@ -207,9 +209,11 @@ const VBO = (() => {
     const whole = { idx: -1, startMs: first.startMs, spanMs: span, timeMs: span, lapNo: 0, session: 1, kind: 'session' };
     const sessions = [{ no: 1, laps: lapList, whole, best }];
 
-    // "File created on 29/07/2019 @ 10:23:45" (day/month/year, local time of the writer)
-    const dm = (sec._pre || []).join(' ').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s*@\s*(\d+):(\d+):(\d+))?/);
-    const date = dm ? new Date(+dm[3], +dm[2] - 1, +dm[1], +(dm[4] || 0), +(dm[5] || 0), +(dm[6] || 0)) : null;
+    // The day from "File created on 29/07/2019 @ 10:23:45" (day/month/year), or RaceBox's "UTC Date Started : 16/08/2025
+    // 20:41" comment; the time of day from the first sample, which VBO files give in UTC.
+    const dayOf = s => s.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    const dm = dayOf((sec.comments || []).find(l => /utc date/i.test(l)) || '') || dayOf((sec._pre || []).join(' '));
+    const date = dm ? new Date(Date.UTC(+dm[3], +dm[2] - 1, +dm[1]) + t0 % DAY) : null;
 
     // Converters and apps often note the session in [comments] as "Track: ...", "Vehicle: ...", "Driver: ...".
     const note = re => {

@@ -160,13 +160,15 @@ Standard columns:
 | `sats` | Satellites in the low 6 bits; bit 6 = brake trigger, bit 7 = DGPS |
 | `time` | UTC as `HHMMSS.SS`; wraps at midnight |
 | `lat` | Latitude in minutes (degrees × 60), north positive |
-| `long` | Longitude in minutes, **west positive** (negated for the usual east-positive degrees) |
+| `long` | Longitude in minutes, **west positive** (negated for the usual east-positive degrees). RaceBox calls it `lng` |
 | `velocity` | km/h |
 | `heading` | Degrees, 0 = north |
 | `height` | Metres |
 
 Everything else (CAN, analog, IMU, `avi*` video sync) follows. Writers disagree on the coordinate order and longitude
 sign in `[laptiming]`, so the reader tries each interpretation and keeps the one whose line lies on the driven path.
+The day comes from `File created on DD/MM/YYYY` (or RaceBox's `UTC Date Started : DD/MM/YYYY HH:MM` comment) and the
+time of day from the first sample, since `time` is UTC.
 Line crossings are interpolated between samples, so lap times aren't quantised to the sample rate.
 
 # RaceChrono `.rcz` (session export)
